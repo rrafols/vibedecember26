@@ -4,7 +4,7 @@ An advent calendar of generative pieces made with [three.js](https://threejs.org
 
 Advent counts down through the darkest weeks of the year, and the solstice falls on the 21st. So the calendar is one arc: the night deepens until the 21st, then light returns through to first light on the 24th. Every entry follows the same three rules:
 
-1. **Day N has exactly N lights.** One light on the 1st, twenty-four on the 24th: candles, sparks, stars, lanterns, fireflies. You can always count them, and the piece turns on them.
+1. **Day N has exactly N lights.** One light on the 1st, twenty-four on the 24th: candles, sparks, stars, lanterns, fireflies. You can always count them, and the piece turns on them. (One exception, kept on purpose: the 2nd has three lanterns.)
 2. **Every piece opens like a door.** It starts behind a frosted pane etched with its number. Click to open it from where you click, or wait and it melts open.
 3. **The stage follows the calendar.** All entries share one stage (pale ink, bloom, film grain, vignette, camera drift, typography), and its palette is set by the date. See [The calendar](#the-calendar).
 
