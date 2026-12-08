@@ -367,7 +367,7 @@ go('corner', ({ scene, camera, renderer }) => {
     cl(new THREE.CylinderGeometry(0.09, 0.11, 6, 8).translate(px, 3, pz), metal)
     // a head for street A traffic facing the cars arriving at this corner, one for street B
     cl(rod(V(px, 5.6, pz), V(px, 5.6, pz - sz * 3.2), 0.06), metal), cl(rod(V(px, 5.3, pz), V(px - sx * 3.2, 5.3, pz), 0.06), metal)
-    heads.push({ p: V(px, 5.3, pz - sz * 3), face: V(sx, 0, 0), st: 'B' }, { p: V(px - sx * 3, 5.0, pz), face: V(0, 0, sz), st: 'A' })
+    heads.push({ p: V(px, 5.3, pz - sz * 3), face: V(sx, 0, 0), st: 'A' }, { p: V(px - sx * 3, 5.0, pz), face: V(0, 0, sz), st: 'B' }) // over street A, facing its traffic (along x); over B, facing along z
     heads.push({ p: V(px + sx * 0.05, 2.6, pz - sz * 0.25), face: V(0, 0, -sz), st: 'W' }, { p: V(px - sx * 0.25, 2.6, pz + sz * 0.05), face: V(-sx, 0, 0), st: 'W' })
   }
   const lampsA = [], lampsB = [], lampsW = []
