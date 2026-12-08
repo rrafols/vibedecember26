@@ -19,10 +19,25 @@ body:has(.grid) { overflow: auto }
 .grid h1 { grid-column: 1 / -1; font: inherit; opacity: .5; margin-bottom: 2.5vmin }
 .grid h1 span { opacity: .5; margin-left: 1.5em }
 .grid .door { position: relative; height: 0; padding-bottom: 100%; background: #0b0b0e; overflow: hidden } /* square, whatever the grid does with row heights */
-.grid video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .7; transition: opacity .6s }
-.grid a:hover video { opacity: 1 }
 .grid b { position: absolute; left: 14px; bottom: 12px; font-weight: 400 }
-.grid a:hover b { color: var(--accent) }
+/* a published day: still shut, but light runs round its edge and leaks in; click to open it */
+@property --a { syntax: '<angle>'; inherits: false; initial-value: 0deg }
+.grid a.door { background: radial-gradient(90% 90% at 50% 50%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%), #0a0a0d; transition: background .5s }
+.grid a.door::before, .grid a.door::after { content: ''; position: absolute; inset: 0; z-index: 2; pointer-events: none; animation-delay: var(--dl, 0s) }
+.grid a.door video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .6s }
+.grid a.door.play video { opacity: 1 }
+.grid a.door::before { padding: 1.5px; background: conic-gradient(from var(--a), transparent 0 40%, color-mix(in srgb, var(--haze) 70%, transparent) 62%, var(--accent) 75%, #fff 77%, transparent 86%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; animation: run 5s linear infinite }
+.grid a.door::after { box-shadow: inset 0 0 22px -4px color-mix(in srgb, var(--accent) 55%, transparent), inset 0 0 2px color-mix(in srgb, var(--haze) 60%, transparent); animation: breathe 3.2s ease-in-out infinite }
+.grid a.door b { left: 50%; bottom: 50%; transform: translate(-50%, 50%); font-size: clamp(16px, 3.4vmin, 44px); letter-spacing: 0; opacity: .9; z-index: 3; text-shadow: 0 0 14px color-mix(in srgb, var(--accent) 70%, transparent); transition: color .4s, text-shadow .4s, opacity .6s }
+.grid a.door.play b { opacity: 0 }
+.grid a.door:hover { background: radial-gradient(90% 90% at 50% 50%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 75%), #0c0c10 }
+.grid a.door:hover::before { animation-duration: 1.6s }
+.grid a.door:hover::after { animation-duration: 1.2s }
+.grid a.door:hover b { color: var(--accent); text-shadow: 0 0 22px var(--accent) }
+@keyframes run { to { --a: 360deg } }
+@keyframes breathe { 0%, 100% { opacity: .35 } 50% { opacity: 1 } }
+@media (prefers-reduced-motion: reduce) { .grid a.door::before, .grid a.door::after { animation: none } .grid a.door::after { opacity: .8 } }
 /* a shut door: frosted, its number large in the middle */
 .grid .locked { background: radial-gradient(120% 120% at 30% 20%, #ffffff0d, #ffffff03 60%), #09090c; outline: 1px solid #ffffff12; outline-offset: -1px }
 .grid .locked b { left: 50%; bottom: 50%; transform: translate(-50%, 50%); font-size: clamp(16px, 3.4vmin, 44px); letter-spacing: 0; opacity: .45 }

@@ -38,16 +38,18 @@ const write = async r => {
     writeFileSync(`docs/${d}.html`, html)
     console.log(`  docs/${d}.html  ${kb(f.text.length)} → ${kb(html.length)}`)
   }
-  // the calendar: 24 doors scattered as on a real one; a published day shows its loop, a door stays shut until its date
+  // the calendar: 24 doors scattered as on a real one; a published day glows round its edge and shows its loop while the pointer is on it (click to open), a door stays shut until its date
   const have = new Set(days().filter(d => !draft(d))), pad = n => String(n).padStart(2, '0')
   const ORDER = [7, 19, 2, 13, 22, 5, 16, 10, 1, 24, 8, 20, 14, 3, 11, 18, 6, 23, 12, 4, 17, 9, 21, 15]
   const doors = ORDER.map(n => { const d = pad(n); return have.has(d)
-    ? `<a class=door data-d=${n} href="${d}.html"><video src="videos/${d}.mp4" poster="videos/${d}.jpg" muted loop playsinline autoplay onerror="this.remove()"></video><b>${d}</b></a>`
+    ? `<a class=door data-d=${n} href="${d}.html" style="--dl:${(-n * 0.77).toFixed(2)}s" aria-label="day ${n}"><video src="videos/${d}.mp4" preload=none muted loop playsinline onerror="this.remove()"></video><b>${d}</b></a>`
     : `<div class=door data-d=${n}><b>${d}</b></div>` }).join('')
   const lock = `const all=location.search.includes('all'),now=new Date();document.querySelectorAll('.door').forEach(e=>{if(!all&&now<new Date(2026,11,+e.dataset.d)){e.classList.add('locked'),e.removeAttribute('href'),e.querySelector('video')?.remove()}else if(e.tagName!=='A')e.classList.add('soon')})`
+  // hover: the loop loads and plays, and fades in once it's actually playing; off, it fades and stops
+  const peek = `document.querySelectorAll('a.door video').forEach(v=>{const a=v.parentNode;a.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')v.play().catch(()=>{})}),a.addEventListener('pointerleave',()=>{a.classList.remove('play'),setTimeout(()=>a.classList.contains('play')||v.pause(),600)}),v.addEventListener('playing',()=>a.matches(':hover')&&a.classList.add('play'))})`
   // the calendar fits the screen: try every column count, keep the one with the biggest square tiles; 6 per row whenever that is nearly as big
   const fit = `const g=document.querySelector('.grid'),h=g.querySelector('h1'),n=g.querySelectorAll('.door').length,px=v=>parseFloat(v)||0,f=()=>{const s=getComputedStyle(g),W=g.clientWidth-px(s.paddingLeft)-px(s.paddingRight),H=g.clientHeight-px(s.paddingTop)-px(s.paddingBottom)-h.offsetHeight-px(getComputedStyle(h).marginBottom)-2;let b=[0,6],six=0;for(let c=1;c<=n;c++){const r=Math.ceil(n/c),t=Math.min((W-(c-1)*2)/c,(H-(r-1)*2)/r);if(c===6)six=t;if(t>b[0]+.5||(Math.abs(t-b[0])<=.5&&Math.abs(c-6)<Math.abs(b[1]-6)))b=[t,c]}if(six>=b[0]*.8)b=[six,6];g.style.setProperty('--c',b[1]),g.style.setProperty('--s',Math.floor(b[0])+'px')};f(),addEventListener('resize',f)`
-  writeFileSync('docs/index.html', page('the long night ’26', `<body><main class=grid><h1>the long night ’26 <span>an advent of light</span></h1>${doors}</main><script>${lock};${fit}</script>`))
+  writeFileSync('docs/index.html', page('the long night ’26', `<body><main class=grid><h1>the long night ’26 <span>an advent of light</span></h1>${doors}</main><script>${lock};${peek};${fit}</script>`))
   console.log(`✓ ${r.outputFiles.length} days → docs/   ${pathToFileURL('docs/index.html')}`)
 }
 
