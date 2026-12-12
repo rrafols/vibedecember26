@@ -40,7 +40,7 @@ go('skaters', ({ scene, camera, renderer }) => {
 
   // ================= the buildings: three rows of tall narrow houses round the square, and the town hall =================
   const WALL = [], ROOF = [], SNOW = [], WIN = [], EAVE = []   // WIN: { M, w, h, lit, seed, shop }
-  const WC = ['#8a6a5a', '#6a7480', '#9a8a6a', '#7a5a50', '#5a6a5a', '#8a7a8a', '#a08a70', '#6a5a4a'], STONE = '#8a8478', WOOD = '#3a2a22'
+  const WC = ['#8a6a5a', '#6a7480', '#9a8a6a', '#7a5a50', '#5a6a5a', '#8a7a8a', '#a08a70', '#6a5a4a'].map(c => '#' + new THREE.Color(c).lerp(new THREE.Color('#5e6a84'), 0.35).getHexString()), STONE = '#8a8478', WOOD = '#3a2a22'
   const house = (M, W, F, style, c) => {
     const fh = 3.1, gh = 4.2, H = gh + F * fh, D = 9, parts = [], roof = [], snow = []
     parts.push(box(W, H, D, W / 2, H / 2, -D / 2, c))
@@ -142,9 +142,9 @@ go('skaters', ({ scene, camera, renderer }) => {
   sling(V(-18.5, 5.6, -12), V(18.5, 6.0, -9), 1.4, 46), sling(V(-18.5, 6.0, -4), V(18.5, 5.5, -14), 1.8, 50), sling(V(-18.5, 5.4, 3), V(18.5, 5.8, -3), 1.6, 46), sling(V(-10, 7.0, -17), V(-18.5, 6.0, 6), 1.0, 30), sling(V(10, 7.0, -17), V(18.5, 6.0, 6), 1.0, 30)
   const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(BUL.flatMap(b => b.p.toArray())), 3)), bg.setAttribute('k', new THREE.BufferAttribute(new Float32Array(BUL.flatMap(b => [b.c, b.s])), 2))
   scene.add(Object.assign(new THREE.Points(bg, new THREE.ShaderMaterial({ uniforms: { ...U, ...fogU }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `attribute vec2 k; uniform float phase; uniform vec2 res; varying vec3 vC;
+    vertexShader: `attribute vec2 k; uniform float phase; uniform vec2 res; uniform vec3 accent, haze; varying vec3 vC;
       void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; gl_PointSize = max(.16 * res.y / (2. * .3153 * -mv.z), 1.5);
-        vec3 c = k.x < .5 ? vec3(1., .75, .4) : k.x < 1.5 ? vec3(1., .5, .35) : k.x < 2.5 ? vec3(.9, .85, .6) : vec3(.6, .8, 1.);
+        vec3 c = k.x < .5 ? vec3(1., .75, .45) : k.x < 1.5 ? accent : k.x < 2.5 ? vec3(.9, .85, .6) : mix(haze, accent, .3);
         vC = c * (.45 + .1 * sin(phase * 6.2831853 * 3. + k.y * 30.)); }`,
     fragmentShader: 'varying vec3 vC; void main(){ float r = length(gl_PointCoord - .5) * 2.; gl_FragColor = vec4(vC * (exp(-r * r * 30.) * 2.5 + exp(-r * r * 5.) * .25), 1.); }' })), { frustumCulled: false }))
   for (let s = 0, o = 0; s < 5; s++) { const n = [47, 51, 47, 31, 31][s]; scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(wire.slice(o, o + n)), new THREE.LineBasicMaterial({ color: 0x0a0a0a }))); o += n }
@@ -162,7 +162,7 @@ go('skaters', ({ scene, camera, renderer }) => {
     const m = V(Math.sin(b.a) * b.r * 0.55, b.y - Math.sin(b.droop) * b.r * 0.55 + 0.08, Math.cos(b.a) * b.r * 0.55); sb.setMatrixAt(i, mm.compose(m, qq.setFromEuler(ee.set(0, b.a, 0)), V(0.14, 0.04, b.r * 0.22)))
   })
   tree.add(bm, sb)
-  const BAU = 90, bau = new THREE.InstancedMesh(new THREE.SphereGeometry(0.13, 16, 12), new THREE.MeshStandardMaterial({ metalness: 0.9, roughness: 0.12 }), BAU), BC = ['#b01828', '#d0a040', '#c0c8d0', '#1a4a8a']
+  const BAU = 90, bau = new THREE.InstancedMesh(new THREE.SphereGeometry(0.13, 16, 12), new THREE.MeshStandardMaterial({ metalness: 0.9, roughness: 0.12 }), BAU), BC = ['#b01828', '#d0a040', '#c0c8d0', '#' + new THREE.Color(C.accent).multiplyScalar(0.55).getHexString()]
   for (let i = 0; i < BAU; i++) { const y = R(0.9, TH - 1.6), r = (TR * Math.pow(1 - (y - 0.6) / (TH - 0.6), 0.95) + 0.25) * 0.82, a = R(TAU); bau.setMatrixAt(i, mm.compose(V(Math.sin(a) * r, y - 0.25, Math.cos(a) * r), qq.identity(), V(1, 1, 1).multiplyScalar(R(0.7, 1.3)))), bau.setColorAt(i, new THREE.Color(BC[i % 4])) }
   tree.add(bau)
   const sh = new THREE.Shape(); for (let k = 0; k < 10; k++) { const a = (k / 10) * TAU + Math.PI / 2, r = k % 2 ? 0.22 : 0.55; k ? sh.lineTo(Math.cos(a) * r, Math.sin(a) * r) : sh.moveTo(Math.cos(a) * r, Math.sin(a) * r) }
@@ -201,19 +201,20 @@ go('skaters', ({ scene, camera, renderer }) => {
   // pools of light on the ground: round (under lamps, round the tree) or a spill thrown out of a shop window
   const PO = [], pool = (x, z, r, c, k) => PO.push({ M: new THREE.Matrix4().makeTranslation(x, ICE - 0.005, z - r).multiply(new THREE.Matrix4().makeScale(2 * r, 1, 2 * r)), c, k, sh: 0 })
   const spill = (M, w, c, k) => { const p = V().applyMatrix4(M), n = V(0, 0, 1).transformDirection(M), a = Math.atan2(n.x, n.z); PO.push({ M: new THREE.Matrix4().makeTranslation(p.x, ICE - 0.005, p.z).multiply(new THREE.Matrix4().makeRotationY(a)).multiply(new THREE.Matrix4().makeScale(w * 1.5, 1, 4.2)), c, k, sh: 1 }) }
-  const warm = new THREE.Color('#ffb060'), cool = new THREE.Color('#bcd4ff')
+  const warm = new THREE.Color('#ffbc78'), MA = new THREE.Color(C.accent), MH = new THREE.Color(C.haze), cool = MA.clone().lerp(MH, 0.35)
+  const lampC = MA.clone().lerp(MH, 0.45).lerp(new THREE.Color('#ffe8d0'), 0.2)   // the street lamps in the day's colours: cold periwinkle, a breath of warmth left in it
   // -- the tree: big old bulbs in swags round it, a warm light deep inside, a halo in the falling snow, a glow round its foot
-  const SW = [], BCOL = ['#ff3030', '#30ff60', '#4070ff', '#ffb020', '#ff50c0', '#fff0d0'].map(c => new THREE.Color(c))
+  const SW = [], BCOL = ['#ff4a30', '#3dffb0', C.accent, '#ffb020', '#c03cff', '#fff0d0'].map(c => new THREE.Color(c))   // the month's aurora green and solstice magenta among the old reds and golds
   for (let tier = 0; tier < 7; tier++) {
     const y0 = 1.3 + tier * 1.25, rr = (TR * Math.pow(1 - (y0 - 0.6) / (TH - 0.6), 0.95) + 0.25) * 0.98 + 0.1, n = Math.max(4, Math.round(rr * 3))
     for (let k = 0; k < n; k++) for (let j = 0; j <= 5; j++) { const u = j / 5, a = ((k + u) / n) * TAU + tier * 0.5, sag = Math.sin(Math.PI * u) * 0.45; SW.push({ p: V(Math.sin(a) * (rr + sag * 0.15), y0 - sag, Math.cos(a) * (rr + sag * 0.15)).add(TP), c: BCOL[(k * 6 + j + tier) % 6].clone().multiplyScalar(0.55), s: 1, w: (k * 6 + j) % 3 }) }
   }
   scene.add(sprites(SW, { size: 0.24, tw: 0.55, rate: 2 }))
-  const treeL = new THREE.PointLight('#ffb870', 5, 0, 1.4); treeL.position.set(0, 4, 0), tree.add(treeL)
+  const treeL = new THREE.PointLight('#ffc894', 5, 0, 1.4); treeL.position.set(0, 4, 0), tree.add(treeL)
   const halo = new THREE.Mesh(new THREE.PlaneGeometry(16, 18), new THREE.ShaderMaterial({ uniforms: { ...U }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
     fragmentShader: `uniform float phase; varying vec2 vUv; void main(){ vec2 q = (vUv - vec2(.5, .42)) * vec2(1., 1.25); float r = length(q);
-      gl_FragColor = vec4(vec3(1., .7, .4) * (exp(-r * r * 9.) * .05 + exp(-r * r * 40.) * .035) * (.95 + .05 * sin(phase * 6.2831853 * 4.)), 1.); }` }))
+      gl_FragColor = vec4(vec3(1., .78, .55) * (exp(-r * r * 9.) * .05 + exp(-r * r * 40.) * .035) * (.95 + .05 * sin(phase * 6.2831853 * 4.)), 1.); }` }))
   halo.position.copy(TP).add(V(0, 5.2, 0.5)), scene.add(halo)
   pool(TP.x, TP.z, 6.5, warm, 0.5)
   // -- lamps: cast-iron posts round the rink, a four-sided lantern on each, light pooled under it, snow lit as it falls through
@@ -225,11 +226,11 @@ go('skaters', ({ scene, camera, renderer }) => {
     const hp = V(x, ICE + 3.55, z); LAMP.push(hp)
     IRON.push(new THREE.CylinderGeometry(0.2, 0.26, 0.4, 8).translate(x, ICE + 0.2, z), new THREE.CylinderGeometry(0.05, 0.075, 3.2, 8).translate(x, ICE + 1.8, z), new THREE.TorusGeometry(0.1, 0.02, 4, 10).translate(x, ICE + 3.2, z),
       new THREE.ConeGeometry(0.28, 0.3, 4).rotateY(Math.PI / 4).translate(x, ICE + 3.95, z), new THREE.SphereGeometry(0.05, 6, 4).translate(x, ICE + 4.15, z), new THREE.CylinderGeometry(0.17, 0.12, 0.08, 4).rotateY(Math.PI / 4).translate(x, ICE + 3.25, z))
-    pool(x, z, 3.2, warm, 0.42)
+    pool(x, z, 3.2, lampC, 0.42)
   }
   scene.add(new THREE.Mesh(mergeGeometries(IRON.map(g => (g.index ? g.toNonIndexed() : g))), new THREE.MeshStandardMaterial({ color: 0x14161a, metalness: 0.6, roughness: 0.5 })))
-  const lampGlass = new THREE.Mesh(mergeGeometries(LAMP.map(p => new THREE.CylinderGeometry(0.2, 0.13, 0.55, 4, 1).rotateY(Math.PI / 4).translate(p.x, p.y, p.z))), new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffc078').multiplyScalar(1.6) }))
-  scene.add(lampGlass, sprites(LAMP.map(p => ({ p, c: warm.clone().multiplyScalar(0.55), s: 1 })), { size: 1.1 }))
+  const lampGlass = new THREE.Mesh(mergeGeometries(LAMP.map(p => new THREE.CylinderGeometry(0.2, 0.13, 0.55, 4, 1).rotateY(Math.PI / 4).translate(p.x, p.y, p.z))), new THREE.MeshBasicMaterial({ color: lampC.clone().multiplyScalar(1.6) }))
+  scene.add(lampGlass, sprites(LAMP.map(p => ({ p, c: lampC.clone().multiplyScalar(0.55), s: 1 })), { size: 1.1 }))
   // -- the shops throw their light out across the snow
   WIN.forEach(w => { if (w.shop && w.lit) spill(w.M, w.w, warm, 0.3) })
   // -- icicle lights hanging along the eaves: a row of little bulbs with strands dripping from it
@@ -253,9 +254,10 @@ go('skaters', ({ scene, camera, renderer }) => {
   PO.forEach((o, i) => { pools.setMatrixAt(i, o.M), pk.set([o.c.r * o.k * 0.3, o.c.g * o.k * 0.3, o.c.b * o.k * 0.3, o.sh], i * 4) })
   pg.setAttribute('pk', new THREE.InstancedBufferAttribute(pk, 4)), (pools.renderOrder = 0), scene.add(pools)
   // a last strand of bulbs slung low across the front of the square, framing it
-  const FR = []; for (let k = 0; k <= 60; k++) { const u = k / 60, p = V(-18.5, 6.4, 8).lerp(V(18.5, 6.8, 6), u); p.y -= 2.4 * Math.sin(Math.PI * u); FR.push({ p, c: [warm, new THREE.Color('#ff7050'), new THREE.Color('#fff0c0')][k % 3].clone().multiplyScalar(0.5), s: 1, w: r2() }) }
+  const FR = []; for (let k = 0; k <= 60; k++) { const u = k / 60, p = V(-18.5, 6.4, 8).lerp(V(18.5, 6.8, 6), u); p.y -= 2.4 * Math.sin(Math.PI * u); FR.push({ p, c: [warm, cool, new THREE.Color('#fff0c0')][k % 3].clone().multiplyScalar(0.5), s: 1, w: r2() }) }
   scene.add(sprites(FR, { size: 0.2, tw: 0.15 }), new THREE.Line(new THREE.BufferGeometry().setFromPoints(FR.map(o => o.p)), new THREE.LineBasicMaterial({ color: 0x0a0a0a })))
   const AL = { value: [...LAMP, TP.clone().add(V(0, 4, 0))].slice(0, 12) }; while (AL.value.length < 12) AL.value.push(V(0, -99, 0))
+  const ALC = { value: AL.value.map((_, i) => (i < Math.min(LAMP.length, 11) ? lampC : i === Math.min(LAMP.length, 11) ? new THREE.Color(1, 0.7, 0.4) : new THREE.Color(0))) }
 
   // ================= the rink: black ice (a mirror under a scratched skin), white boards with a wooden rail =================
   const mirror = new Reflector(new THREE.CircleGeometry(1, 96).scale(RA + 0.2, RB + 0.2, 1), { textureWidth: 1024, textureHeight: 1024, color: 0x6a7684 })
@@ -306,11 +308,11 @@ go('skaters', ({ scene, camera, renderer }) => {
   const NS = 2600, sg = new THREE.BufferGeometry(), sf = new Float32Array(NS * 4)
   for (let i = 0; i < NS; i++) sf.set([R(-16, 16), R(), R(-14, 10), Math.floor(R(1, 4))], i * 4)
   sg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(NS * 3), 3)), sg.setAttribute('f', new THREE.BufferAttribute(sf, 4))
-  scene.add(Object.assign(new THREE.Points(sg, new THREE.ShaderMaterial({ uniforms: { ...U, LP, AL, lc: { value: lc } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `attribute vec4 f; uniform float phase; uniform vec2 res; uniform vec3 LP[${N}], AL[12], lc, haze; varying vec3 vC;
+  scene.add(Object.assign(new THREE.Points(sg, new THREE.ShaderMaterial({ uniforms: { ...U, LP, AL, ALC, lc: { value: lc } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `attribute vec4 f; uniform float phase; uniform vec2 res; uniform vec3 LP[${N}], AL[12], ALC[12], lc, haze; varying vec3 vC;
       void main(){ float H = 14., y = ${ICE.toFixed(2)} + H - mod((phase * f.w + f.y) * H, H); vec3 p = vec3(f.x + sin(phase * 6.283 * f.w + f.y * 30.) * .3, y, f.z + cos(phase * 6.283 * 2. + f.x) * .2);
         vec4 mv = modelViewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * mv; gl_PointSize = max(.04 * res.y / (2. * .3153 * -mv.z), 1.2);
-        vec3 c = haze * .06; for (int i = 0; i < ${N}; i++) { vec3 d = LP[i] - p; c += lc * .03 / (dot(d, d) + .08); } for (int i = 0; i < 12; i++) { vec3 d = AL[i] - p; c += vec3(1., .7, .4) * .05 / (dot(d, d) + .3); } vC = c; }`,
+        vec3 c = haze * .06; for (int i = 0; i < ${N}; i++) { vec3 d = LP[i] - p; c += lc * .03 / (dot(d, d) + .08); } for (int i = 0; i < 12; i++) { vec3 d = AL[i] - p; c += ALC[i] * .05 / (dot(d, d) + .3); } vC = c; }`,
     fragmentShader: 'varying vec3 vC; void main(){ float r = length(gl_PointCoord - .5) * 2.; gl_FragColor = vec4(vC * exp(-r * r * 3.), 1.); }' })), { frustumCulled: false }))
 
   // ================= the skaters =================
