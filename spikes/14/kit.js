@@ -63,7 +63,9 @@ export const clean = g => { const n = g.attributes.normal; for (let i = 0; i < n
 export const tornPts = (pts, o = {}) => {
   const step = o.step ?? 0.035, amp = o.amp ?? 0.018, fray = o.fray ?? 0.006, s0 = o.seed ?? rr(100), out = []; let L = 0
   for (let i = 0; i < pts.length; i++) {
-    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length], dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy), n = Math.max(1, Math.ceil(d / step)), nx = -dy / d, ny = dx / d
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length], dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy)
+    if (!(d > 1e-5)) continue
+    const n = Math.max(1, Math.ceil(d / step)), nx = -dy / d, ny = dx / d
     for (let k = 0; k < n; k++) { const f = k / n, w = (fbm1(s0 + (L + f * d) * 3.1) - 0.5) * 2 * amp + (hash(s0 * 31 + i * 1000 + k) - 0.5) * 2 * fray, e = k === 0 ? 0.3 : 1; out.push(new THREE.Vector2(ax + dx * f + nx * w * e, ay + dy * f + ny * w * e)) }
     L += d
   }
@@ -78,14 +80,6 @@ export const shadowy = o => (o.traverse(c => c.isMesh && (c.castShadow = c.recei
 // a ridge line across [x0,x1]: points of a polygon closed down to y = base
 export const ridge = (x0, x1, base, f, n = 80) => { const p = []; for (let i = 0; i <= n; i++) { const x = x0 + ((x1 - x0) * i) / n; p.push([x, f(x)]) } p.push([x1, base], [x0, base]); return p }
 // a paper pine: stacked tiers, cut with scissors (straight-ish), a trunk stub; returns polygon points, base at y = 0
-export const pinePts = (h, w, tiers = 4, s = rr(99)) => {
-  const L = [], R = [], tw = 0.08 * w + 0.02
-  for (let k = 0; k < tiers; k++) {
-    const y0 = (h * 0.12) + ((h * 0.88) * k) / tiers, y1 = h * 0.12 + ((h * 0.88) * (k + 1.25)) / tiers, ww = w * (1 - k / (tiers + 0.6)) * (0.85 + 0.3 * hash(s + k))
-    L.push([-ww / 2, y0], [-ww * 0.18, Math.min(h, y1 - (h * 0.25) / tiers)]), R.unshift([ww / 2, y0], [ww * 0.18, Math.min(h, y1 - (h * 0.25) / tiers)])
-  }
-  return [[-tw / 2, 0], [-tw / 2, h * 0.12], ...L, [0, h], ...R.reverse().reverse(), [tw / 2, h * 0.12], [tw / 2, 0]].filter((p, i, a) => i === 0 || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1])
-}
 // pine outline proper: left side going up, right side coming down
 export const pine = (h, w, tiers = 4, s = rr(99)) => {
   const tw = 0.07 * w + 0.015, up = [[-tw / 2, 0], [-tw / 2, h * 0.12]], dn = []
@@ -96,16 +90,24 @@ export const pine = (h, w, tiers = 4, s = rr(99)) => {
   return [...up, [0, h], ...dn, [tw / 2, h * 0.12], [tw / 2, 0]]
 }
 
+// a scaled rotation Ry(b)·Rx(a) and a position, written straight into a matrix array (no Euler/quaternion/compose: thousands a frame)
+export const setRot = (te, o, a, b, r, x, y, z) => {
+  const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b)
+  te[o] = cb * r, te[o + 1] = 0, te[o + 2] = -sb * r, te[o + 3] = 0
+  te[o + 4] = sb * sa * r, te[o + 5] = ca * r, te[o + 6] = cb * sa * r, te[o + 7] = 0
+  te[o + 8] = sb * ca * r, te[o + 9] = -sa * r, te[o + 10] = cb * ca * r, te[o + 11] = 0
+  te[o + 12] = x, te[o + 13] = y, te[o + 14] = z, te[o + 15] = 1
+}
 // ---- snowflakes of paper dots hung on threads. Each is a pendulum: a loop-periodic sway (so the video loops) plus whatever
 //      a puff has set going (live only). Updated once per stop-motion frame
 export const threads = (scene, list, mat) => {
   const n = list.length, dots = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 12), mat, n), lp = new Float32Array(n * 6)
   dots.castShadow = true
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(lp, 3))
-  const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x8a90a8, transparent: true, opacity: 0.22, depthWrite: false }))
+  const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x6a7090, transparent: true, opacity: 0.055, depthWrite: false }))
   lines.frustumCulled = dots.frustumCulled = false
   scene.add(dots, lines)
-  const S = list.map((d, i) => ({ ...d, ax: 0, az: 0, vx: 0, vz: 0, k: 1 + (i % 3), ph: hash(i * 3.1) * TAU, ph2: hash(i * 7.7) * TAU, A: 0.02 + 0.05 * hash(i * 1.3), spin: (hash(i * 5.5) - 0.5) * 2 }))
+  const S = list.map((d, i) => ({ ...d, ax: 0, az: 0, vx: 0, vz: 0, k: 1 + (i % 3), ph: hash(i * 3.1) * TAU, ph2: hash(i * 7.7) * TAU, A: d.A ?? 0.02 + 0.05 * hash(i * 1.3), spin: (hash(i * 5.5) - 0.5) * 2 }))
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), P = V(), Sc = V()
   let last = -1
   const update = (p, fi) => {
@@ -116,8 +118,7 @@ export const threads = (scene, list, mat) => {
       if (!REC) { s.vx += (-w * w * s.ax - 1.1 * s.vx) * dt, (s.vz += (-w * w * s.az - 1.1 * s.vz) * dt), (s.ax += s.vx * dt), (s.az += s.vz * dt) }
       const bx = s.A * Math.sin(TAU * s.k * p + s.ph) + s.ax, bz = s.A * 0.7 * Math.sin(TAU * (s.k + 1) * p + s.ph2) + s.az
       P.set(s.x + s.L * Math.sin(bx), s.y - s.L * Math.cos(bx) * Math.cos(bz), s.z + s.L * Math.sin(bz))
-      E.set(0.15 * Math.sin(TAU * p + s.ph), s.ph + s.spin * Math.sin(TAU * p * s.k + s.ph2) * 1.6, 0); Q.setFromEuler(E); Sc.setScalar(s.r)
-      dots.setMatrixAt(i, M.compose(P, Q, Sc))
+      setRot(dots.instanceMatrix.array, i * 16, 0.15 * Math.sin(TAU * p + s.ph), s.ph + s.spin * Math.sin(TAU * p * s.k + s.ph2) * 1.6, s.r, P.x, P.y, P.z)
       lp.set([s.x, s.y, s.z, P.x, P.y + s.r * 0.9, P.z], i * 6)
     })
     dots.instanceMatrix.needsUpdate = true, (lg.attributes.position.needsUpdate = true)
@@ -135,7 +136,7 @@ export const rig = (keys, o = {}) => {
   const at = p => { let a = (((p % 1) + 1) % 1) * T, i = 0; while (i < n - 1 && a > W[i]) (a -= W[i]), i++; const hold = keys[i].hold ?? 0.25, f = Math.min(1, Math.max(0, (a / W[i] - hold / 2) / (1 - hold))); return (i + smooth(f)) / n }
   return (camera, p, amt = o.mouse ?? 0.5) => {
     const u = at(p), pos = pc.getPoint(u), look = lc.getPoint(u)
-    if (pointer.active && !REC) ms.lerp(pointer, 0.05)
+    if (pointer.active && !REC) ms.lerp(pointer, o.follow ?? 0.05)
     camera.position.copy(pos), camera.lookAt(look)
     R.setFromMatrixColumn(camera.matrix, 0), Up.setFromMatrixColumn(camera.matrix, 1)
     camera.position.addScaledVector(R, ms.x * amt * pos.distanceTo(look) * 0.12).addScaledVector(Up, ms.y * amt * pos.distanceTo(look) * 0.08)
@@ -148,4 +149,33 @@ export const rig = (keys, o = {}) => {
 export const dof = (composer, scene, camera, o = {}) => { const b = new BokehPass(scene, camera, { focus: 10, aperture: o.aperture ?? 0.006, maxblur: o.maxblur ?? 0.01 }); composer.insertPass(b, 1); return b }
 
 // the stage's own lights, turned down: the paper has its own
-export const dimStage = (scene, k = 0.25) => scene.children.forEach(c => c.isLight && (c.intensity *= k))
+export const dimStage = (scene, k = 0.25, env = 0.05) => (scene.children.forEach(c => c.isLight && (c.intensity *= k)), (scene.environmentIntensity = env))
+
+// ---- a bag: collects static pieces (already placed) by material and merges them into one mesh per material
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+export const M4 = (x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, s = 1) => new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ')), typeof s === 'number' ? V(s, s, s) : s)
+const sub = (g, s, c) => { const o = new THREE.BufferGeometry(); for (const k of ['position', 'normal', 'uv']) { const a = g.attributes[k]; o.setAttribute(k, new THREE.BufferAttribute(a.array.slice(s * a.itemSize, (s + c) * a.itemSize), a.itemSize)) } return o }
+const only = g => { const o = new THREE.BufferGeometry(); for (const k of ['position', 'normal', 'uv']) o.setAttribute(k, g.attributes[k]); return o }
+const VM = new Map(), vkey = m => m.isMeshStandardMaterial && !m.transparent && !m.vertexColors && m.map === FIB ? [m.side, m.roughness, m.metalness, m.bumpScale, m.emissive.getHex(), m.emissiveIntensity].join() : ''
+export const bag = () => {
+  const B = new Map()
+  const add = (g, m, mat) => { if (g.index) g = g.toNonIndexed(); if (!g.attributes.normal) g.computeVertexNormals(); if (!g.attributes.uv) wuv(g); if (mat) g.applyMatrix4(mat); (B.get(m) || B.set(m, []).get(m)).push(only(g)); return g }
+  const addCard = (shape, face, edge, th, mat, uvs) => { const g = cardG(shape, th, uvs); if (mat) g.applyMatrix4(mat); for (const gr of g.groups) add(sub(g, gr.start, gr.count), gr.materialIndex ? edge || face : face) }
+  const box = (w, h, d, m, mat) => add(wuv(new THREE.BoxGeometry(w, h, d)), m, mat)
+  // paper materials that differ only in colour go into one mesh, the colour baked into the vertices: one draw call (three, with
+  // the shadow and depth passes) per bag instead of one per colour
+  const build = (parent, o = {}) => {
+    const G = new Map()
+    for (const [m, gs] of B) { const k = vkey(m); (G.get(k) || G.set(k, []).get(k)).push([m, gs]) }
+    for (const [k, list] of G) {
+      let geo, mat
+      if (k && list.length > 1) {
+        geo = mergeGeometries(list.flatMap(([m, gs]) => gs.map(g => { const n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) c[i * 3] = m.color.r, (c[i * 3 + 1] = m.color.g), (c[i * 3 + 2] = m.color.b); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g })))
+        mat = VM.get(k) || VM.set(k, Object.assign(list[0][0].clone(), { vertexColors: true, color: new THREE.Color(1, 1, 1) })).get(k)
+      } else for (const [m, gs] of list) { const mesh = new THREE.Mesh(mergeGeometries(gs), m); mesh.castShadow = o.cast ?? true, (mesh.receiveShadow = true), parent.add(mesh) }
+      if (geo) { const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = o.cast ?? true, (mesh.receiveShadow = true), parent.add(mesh) }
+    }
+    B.clear()
+  }
+  return { add, addCard, box, build }
+}
