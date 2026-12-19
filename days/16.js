@@ -42,7 +42,9 @@
 // about two and a half thousand fairy lights glow on the lips (their light baked onto the snow and ice around them), the crowd's
 // lanterns, windows, the tree's lights and star, the stars and a faint aurora. Ice anisotropic and grooved along the run,
 // snow that glints, flakes lit in the lamp cones, and a motion-blur pass reprojecting every pixel.
-// Click: Santa throws a present at the spot; it tumbles as a rigid box on the same contact and friction model, and settles.
+// Click: Santa throws a present at the spot; it tumbles as a rigid box on the same contact and friction model, knocks
+// against posts, benches, roofs, lamp poles, people and the other presents, thuds into the snow throwing up a puff, and
+// crashes through the pines' boughs (they drag at it, sway and drop their snow); once still it sleeps until knocked.
 import { go, THREE, C, U, TAU, REC, pointer } from '../lib/stage.js'
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -726,17 +728,26 @@ go("santa's run", ({ scene, camera, renderer, composer }) => {
     }
   }
 
+  // ---- what a thrown present can hit besides the snow and the ice: boxes (posts, rails, benches, the bridges, the gates,
+  //      the chalets and their roofs), upright cylinders (lamp poles, trunks, people) and the boughs of the pines (soft:
+  //      they drag at it, give, shake and drop their snow). Kept in a grid of 4 m cells
+  const COLG = new Map(), CSZ = 4, ckey = (i, j) => (i + 4096) * 8192 + (j + 4096)
+  const colAdd = (c, x, z, r) => { r += 0.8; for (let i = Math.floor((x - r) / CSZ); i <= Math.floor((x + r) / CSZ); i++) for (let j = Math.floor((z - r) / CSZ); j <= Math.floor((z + r) / CSZ); j++) { const k = ckey(i, j); let a = COLG.get(k); if (!a) COLG.set(k, (a = [])); a.push(c) } }
+  const colBox = (m, w, h, d) => { const e = m.elements; colAdd({ t: 0, e: Float64Array.from(e), h: [w / 2, h / 2, d / 2] }, e[12], e[14], Math.hypot(w, h, d) / 2) }
+  const colCyl = (x, z, y0, y1, r) => colAdd({ t: 1, x, z, y0, y1, r }, x, z, r)
+  const colTree = (ti, x, z, yb, yt, R) => colAdd({ t: 2, ti, x, z, yb, yt, R }, x, z, R)
+
   // ---- wood: lamp poles, stands, the footbridge, the start gate, the finish, the timing hut, chalets
   const woodM = lit(new THREE.MeshStandardMaterial({ color: 0x3a2b20, roughness: 0.85 })), darkM = lit(new THREE.MeshStandardMaterial({ color: 0x1c2024, roughness: 0.5, metalness: 0.6, side: THREE.DoubleSide }))
   const creamM = lit(new THREE.MeshStandardMaterial({ color: 0x8a8476, roughness: 0.6 })), redM = lit(new THREE.MeshStandardMaterial({ color: 0x6a1e22, roughness: 0.7 }))
   const winM = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffb060).multiplyScalar(1.6) })
   const WB = bag(), heading = T => Math.atan2(T.x, T.z)
-  const boxAt = (m, w, h, d, P, ry, rx = 0, rz = 0) => WB.add(new THREE.BoxGeometry(w, h, d), m, M(P.x, P.y, P.z, rx, ry, rz))
+  const boxAt = (m, w, h, d, P, ry, rx = 0, rz = 0) => { const mm = M(P.x, P.y, P.z, rx, ry, rz); colBox(mm, w, h, d); WB.add(new THREE.BoxGeometry(w, h, d), m, mm) }
   const glows = []   // [x, y, z, r, g, b, size, twinkle phase (−1 steady)]
   const halos = [], bulbM = new THREE.MeshBasicMaterial({ color: lampCol.clone().multiplyScalar(4) })
   for (const l of lamps) {
     const top = l.foot.clone().setY(l.head.y + 0.6), base = l.foot.clone().setY(l.foot.y - 1)
-    WB.add(new THREE.CylinderGeometry(0.09, 0.14, top.y - base.y, 7).translate(0, (top.y - base.y) / 2, 0), woodM, M(base.x, base.y, base.z))
+    WB.add(new THREE.CylinderGeometry(0.09, 0.14, top.y - base.y, 7).translate(0, (top.y - base.y) / 2, 0), woodM, M(base.x, base.y, base.z)), colCyl(base.x, base.z, base.y, top.y, 0.13)
     const mid = top.clone().lerp(l.head.clone().setY(top.y), 0.5), arm = top.distanceTo(l.head.clone().setY(top.y)), ay = Math.atan2(l.head.x - top.x, l.head.z - top.z)
     boxAt(woodM, 0.1, 0.12, arm + 0.3, mid, ay), boxAt(woodM, 0.06, 0.06, 1.6, top.clone().lerp(mid, 0.6).add(V(0, -0.5, 0)), ay, -0.7)
     WB.add(new THREE.CylinderGeometry(0.02, 0.02, 0.55, 5).translate(0, -0.27, 0), darkM, M(l.head.x, top.y, l.head.z))
@@ -807,8 +818,8 @@ go("santa's run", ({ scene, camera, renderer, composer }) => {
     const y = P.y
     boxAt(woodM, w, h, d, P.clone().setY(y + h / 2 - 0.3), ry)
     const R0 = M(P.x, y + h - 0.3, P.z, 0, ry)
-    for (const sd of [-1, 1]) { WB.add(new THREE.BoxGeometry(w / 2 + 0.6, 0.18, d + 0.8), woodM, R0.clone().multiply(M(sd * w * 0.24, w * 0.18, 0, 0, 0, -sd * 0.62))); WB.add(new THREE.BoxGeometry(w / 2 + 0.7, 0.3, d + 1.0), snowM2, R0.clone().multiply(M(sd * w * 0.24, w * 0.18 + 0.2, 0, 0, 0, -sd * 0.62))) }
-    WB.add(new THREE.BoxGeometry(0.5, 1.6, 0.5), woodM, R0.clone().multiply(M(w * 0.25, w * 0.4, d * 0.2)))
+    for (const sd of [-1, 1]) { WB.add(new THREE.BoxGeometry(w / 2 + 0.6, 0.18, d + 0.8), woodM, R0.clone().multiply(M(sd * w * 0.24, w * 0.18, 0, 0, 0, -sd * 0.62))); colBox(R0.clone().multiply(M(sd * w * 0.24, w * 0.18 + 0.1, 0, 0, 0, -sd * 0.62)), w / 2 + 0.7, 0.45, d + 1.0); WB.add(new THREE.BoxGeometry(w / 2 + 0.7, 0.3, d + 1.0), snowM2, R0.clone().multiply(M(sd * w * 0.24, w * 0.18 + 0.2, 0, 0, 0, -sd * 0.62))) }
+    WB.add(new THREE.BoxGeometry(0.5, 1.6, 0.5), woodM, R0.clone().multiply(M(w * 0.25, w * 0.4, d * 0.2))), colBox(R0.clone().multiply(M(w * 0.25, w * 0.4, d * 0.2)), 0.5, 1.6, 0.5)
     for (const [fx, fy, side] of wins) {
       const m = R0.clone().multiply(M(side === 0 ? fx * w * 0.5 : side * (w / 2 + 0.03), fy - h / 2 - 0.2, side === 0 ? d / 2 + 0.03 : fx * d * 0.4, 0, side === 0 ? 0 : side * Math.PI / 2, 0))
       WB.add(new THREE.PlaneGeometry(0.7, 0.85), winM, m), WB.add(new THREE.BoxGeometry(0.85, 0.08, 0.08), snowM2, m.clone().multiply(M(0, -0.46, 0.04)))
@@ -836,7 +847,7 @@ go("santa's run", ({ scene, camera, renderer, composer }) => {
   const TREE = (() => { const f = frm(FIN + 6), P = f.P.clone().addScaledVector(f.L, -9.5 - WID); P.y = ground(P.x, P.z) - 0.1; return P })()
   {
     const B = VB(), H = 9
-    B.add(new THREE.CylinderGeometry(0.2, 0.3, 1.6, 8).translate(0, 0.8, 0), 0x2a1a10)
+    B.add(new THREE.CylinderGeometry(0.2, 0.3, 1.6, 8).translate(0, 0.8, 0), 0x2a1a10), colCyl(TREE.x, TREE.z, TREE.y, TREE.y + 8, 0.3), colTree(-1, TREE.x, TREE.z, TREE.y + 1.2, TREE.y + 10.2, 3.1)
     for (let k = 0; k < 8; k++) { const r = 3.0 * (1 - k / 8.5), h = 2.2; B.add(new THREE.ConeGeometry(r, h, 14, 1).translate(0, 1.2 + k * 0.98 + h / 2, 0), 0x0a1a12) }
     const tg = B.geo(); paint(tg, (c, x, y, z, nx, ny) => c.setRGB(0.03, 0.07, 0.05).lerp(new THREE.Color(0.42, 0.45, 0.53), smooth((ny - 0.4) / 0.3) * 0.7 * (y > 1.6 ? 1 : 0)))
     const tm = new THREE.Mesh(tg, lit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), { SPARKLE: 1 }, 'xtree')); tm.position.copy(TREE), scene.add(tm)
@@ -868,6 +879,7 @@ go("santa's run", ({ scene, camera, renderer, composer }) => {
 
   // two cameras that stand in the trees: beside the outrun for the take-off, on the hill behind the start for the way in
   const TOCAM = (() => { const f = frm(S_TO + 30), P = f.P.clone().addScaledVector(f.L, -22).addScaledVector(f.U, 2.5); P.y = Math.max(P.y, ground(P.x, P.z) + 2); return P })(), LASTCAM = V(62, ground(62, -50) + 24, -50)
+  for (const [x, y, z] of fans) colCyl(x, z, y - 0.5, y + 1.25, 0.2)
   // ---- the crowd: one figure, instanced, arms lifted in the shader as the sleigh goes by; every few holds up a lantern
   const cheer = { value: new Array(STANDS.length + BRSS.length).fill(0) }
   {
@@ -1257,22 +1269,27 @@ go("santa's run", ({ scene, camera, renderer, composer }) => {
   {
     // where the sleigh flies low (the approach), keep the trees away
     const low = []; for (let i = 0; i < NF; i += 6) { const a = i * FREC, x = RD[a], y = RD[a + 1], z = RD[a + 2]; if (RD[a + FREC - 1] > 0.05 && y - ground(x, z) < 30) low.push([x, z]) }
+    // the view from the crane on the second footbridge up the long sweep stays clear
+    const BRV = [], bc = frm(BRSS[1]).P; for (let q = 950; q <= 1005; q += 11) { const c = cen(q); BRV.push([bc.x, bc.z, c.x, c.z]) }
     const pts = []; seed(21)
     for (let j = 0; j <= GH; j += 2) for (let i = 0; i <= GW; i += 2) {
       const q = j * (GW + 1) + i, d = DD[q], s = SS[q]; if (d < 9) continue
       const x = GX0 + i * GS + rr(-2, 2), z = GZ0 + j * GS + rr(-2, 2)
+      if (BRV.some(([ax, az, bx, bz]) => { const ux = bx - ax, uz = bz - az, u = clamp(((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz), 0, 1); return Math.hypot(x - ax - ux * u, z - az - uz * u) < 6 })) continue
       if (STANDS.some(st => s > st.s0 - 6 && s < st.s1 + 6 && d < 16) || (Math.abs(s - START) < 10 && d < 16) || (s > FIN - 6 && d < 20) || BRSS.some(b => Math.abs(s - b) < 8 && d < 14) || Math.hypot(x - TREE.x, z - TREE.z) < 8 || Math.hypot(x - MOONCAM.x, z - MOONCAM.z) < 60 || Math.hypot(x - TOCAM.x, z - TOCAM.z) < 30 || Math.hypot(x - LASTCAM.x, z - LASTCAM.z) < 25) continue
       if (low.some(([lx, lz]) => (lx - x) ** 2 + (lz - z) ** 2 < 400)) continue
       const dens = smooth(fbm2(x * 0.03, z * 0.03) * 2.4 - 0.7) * (d < 30 ? 0.6 : 1) * (1 - smooth((d - 170) / 40))
       if (rr() < dens * 0.85) pts.push([x, ground(x, z) - 0.2, z, rr(TAU), rr(0.7, 1.35)])
     }
     const n = pts.length, mats = new Float32Array(n * 16), pos = new Float32Array(n * 3), m4 = new THREE.Matrix4()
-    pts.forEach(([x, y, z, r, k], i) => { m4.copy(M(x, y, z, 0, r, 0, V(k, k * rr(0.88, 1.15), k))).toArray(mats, i * 16), pos.set([x, y + 4 * k, z], i * 3) })
+    pts.forEach(([x, y, z, r, k], i) => { const ky = k * rr(0.88, 1.15); m4.copy(M(x, y, z, 0, r, 0, V(k, ky, k))).toArray(mats, i * 16), pos.set([x, y + 4 * k, z], i * 3), colCyl(x, z, y, y + 8 * ky, 0.24 * k), colTree(i, x, z, y + 0.9 * ky, y + 10.4 * ky, 2.55 * k) })
+    TREES.base = pts.map(([x, y, z]) => [x, y, z])
     const ims = PINE.slice(0, 3).map((g, l) => { const im = new THREE.InstancedMesh(g, PINE.mat, l === 0 ? 420 : n); im.frustumCulled = false, (im.count = 0), scene.add(im); return im })
     Object.assign(TREES, { n, mats, pos, ims, cnt: [0, 0, 0] })
   }
   // every frame: which level of detail each tree gets (nearest first into the detailed one, up to its 420), skipping
   // those well behind the eye
+  const WOB = new Map(), wm0 = new THREE.Matrix4(), wm1 = new THREE.Matrix4(), wax = V()
   const treeLoD = cam => {
     const { n, mats, pos, ims, cnt } = TREES, cx = cam.position.x, cy = cam.position.y, cz = cam.position.z, f = V(0, 0, -1).transformDirection(cam.matrixWorld), A = ims.map(m => m.instanceMatrix.array)
     cnt[0] = cnt[1] = cnt[2] = 0
@@ -1280,7 +1297,13 @@ go("santa's run", ({ scene, camera, renderer, composer }) => {
       const dx = pos[i * 3] - cx, dy = pos[i * 3 + 1] - cy, dz = pos[i * 3 + 2] - cz, d2 = dx * dx + dy * dy + dz * dz
       if (d2 > 400 && dx * f.x + dy * f.y + dz * f.z < -0.3 * Math.sqrt(d2)) continue
       let l = d2 < 55 * 55 ? 0 : d2 < 170 * 170 ? 1 : 2; if (l === 0 && cnt[0] >= 420) l = 1
-      A[l].set(mats.subarray(i * 16, i * 16 + 16), cnt[l] * 16), cnt[l]++
+      if (WOB.size && WOB.has(i)) {
+        // a pine that a present went through: sways about its foot, dying away
+        const w = WOB.get(i), a = nowT - w.t0, th = w.a * Math.exp(-a * 1.5) * Math.sin(a * 6.5) - w.a * 0.35 * Math.exp(-a * 4), [bx, by, bz] = TREES.base[i]
+        if (a > 4) WOB.delete(i)
+        wm1.makeRotationAxis(wax.set(w.ax, 0, w.az), th), wm0.makeTranslation(bx, by, bz).multiply(wm1).multiply(wm1.makeTranslation(-bx, -by, -bz)), wm1.fromArray(mats, i * 16), wm0.multiply(wm1).toArray(A[l], cnt[l] * 16)
+      } else A[l].set(mats.subarray(i * 16, i * 16 + 16), cnt[l] * 16)
+      cnt[l]++
     }
     ims.forEach((m, l) => { m.count = cnt[l]; const a = m.instanceMatrix; if (a.clearUpdateRanges) a.clearUpdateRanges(), a.addUpdateRange(0, Math.max(16, cnt[l] * 16)); a.needsUpdate = true })
   }
@@ -1434,7 +1457,7 @@ go("santa's run", ({ scene, camera, renderer, composer }) => {
   const SP = (t, o = V()) => (sampleAll(t, cS), o.set(cS[0], cS[1], cS[2]))
   const TB = (t, k, o = V()) => (sampleAll(t, cS), o.set(cS[14 + k * BS], cS[15 + k * BS], cS[16 + k * BS]))
   const sOf = P => { let best = 1e9, bi = 0; for (let k = 0; k < N; k += 16) { const d = (TP[k * 3] - P.x) ** 2 + (TP[k * 3 + 1] - P.y) ** 2 + (TP[k * 3 + 2] - P.z) ** 2; if (d < best) (best = d), (bi = k) } return proj(P.x, P.y, P.z, bi * DS) }
-  const [t1, t2, t3, t4, t5, t6, t7] = [255, 380, 478, 640, 748, 905, 1014].map(tS), TO = T_TO
+  const [t1, t2, t3, t4, t5, t6, t7] = [255, 380, 478, 640, 748, 950, 1014].map(tS), TO = T_TO
   const onBoard = (t, fov) => { sampleAll(t, cS), sleighM(cS, mS); const P = V(cS[0], cS[1], cS[2]), fwd = V(0, 0, 1).transformDirection(mS), upS = V(0, 1, 0).transformDirection(mS), U = cS[FREC - 1] > 0.3 ? V(0, 1, 0) : frm(sOf(P)).U.clone(); CAM.p.copy(P).addScaledVector(fwd, -4.2).addScaledVector(U, 2.4).addScaledVector(upS, 0.6); CAM.l.copy(P).addScaledVector(fwd, 12).addScaledVector(U, 0.8), CAM.up.set(0, 1, 0).lerp(upS, 0.3).normalize(), (CAM.fov = fov) }
   const SHOTS = [
     // the landing at the top: from beside the start gate, looking back up the way they come in
@@ -1451,8 +1474,8 @@ go("santa's run", ({ scene, camera, renderer, composer }) => {
     [t4, t5, t => { const st = STANDS[4], s = (st.s0 + st.s1) / 2, f = frm(s); CAM.p.copy(f.P).addScaledVector(f.L, st.side * (5.8 + WID - 0.6)).addScaledVector(f.U, 5.5).addScaledVector(f.T, -4); CAM.l.copy(SP(t)).add(V(0, 0.5, 0)), CAM.up.set(0, 1, 0), (CAM.fov = 34) }],
     // overhead, following: the team's pattern through the right and the left
     [t5, t6, t => { const P = SP(t), s = sOf(P), f = frm(s); CAM.p.copy(P).addScaledVector(f.T, -7).add(V(0, 17, 0)); CAM.l.copy(P).addScaledVector(f.T, 7), CAM.up.set(0, 1, 0), (CAM.fov = 52) }],
-    // from the second footbridge, looking up the long sweep as they come at it (cut before they pass under)
-    [t6, t7, t => { const f = frm(BRSS[1]); CAM.p.copy(f.P).addScaledVector(f.T, -0.6).add(V(0, 4.6 + 1.6, 0)); CAM.l.copy(SP(t)).add(V(0, 0.6, 0)), CAM.up.set(0, 1, 0), (CAM.fov = 27) }],
+    // from a crane on the second footbridge, looking up the long sweep as they come at it (cut before they pass under)
+    [t6, t7, t => { const f = frm(BRSS[1]); CAM.p.copy(f.P).addScaledVector(f.T, -0.6).add(V(0, 4.6 + 5.5, 0)); CAM.l.copy(SP(t)).add(V(0, 0.6, 0)), CAM.up.set(0, 1, 0), (CAM.fov = 27) }],
     // the finish: low, telephoto, by the tree
     [t7, TO, t => { const f = frm(FIN + 16); CAM.p.copy(f.P).addScaledVector(f.L, -3.6 - WID).addScaledVector(f.U, 3.2); CAM.l.copy(SP(t)).add(V(0, 0.6, 0)), CAM.up.set(0, 1, 0), (CAM.fov = 26) }],
     // the take-off, from the snow beside the outrun, in profile
@@ -1485,27 +1508,140 @@ go("santa's run", ({ scene, camera, renderer, composer }) => {
     let p = presents.length < 10 ? null : presents[np++ % 10]
     if (!p) presents.push((p = { mesh: makePresent([0xc02028, 0x206030, 0x3050a0, 0x8030a0, 0xd0b040][presents.length % 5]) }))
     seed(500 + np + presents.length)
-    Object.assign(p, { x: from.toArray(), v: v.toArray(), q: [0, 0, 0, 1], w: [rr(-8, 8), rr(-8, 8), rr(-8, 8)], s: 200, age: 0 })
+    Object.assign(p, { x: from.toArray(), v: v.toArray(), q: [0, 0, 0, 1], w: [rr(-8, 8), rr(-8, 8), rr(-8, 8)], s: 200, age: 0, sleep: false, calm: 0, tree: null })
   })
-  const stepPresent = (p, dt) => {
-    const R = RR, F = [0, -PB.m * G, 0], Tq = [0, 0, 0]; rot(p.q, R)
-    for (let c = 0; c < 8; c++) {
-      const bx = (c & 1 ? 1 : -1) * PB.h[0], by = (c & 2 ? 1 : -1) * PB.h[1], bz = (c & 4 ? 1 : -1) * PB.h[2], rx = R[0] * bx + R[3] * by + R[6] * bz, ry = R[1] * bx + R[4] * by + R[7] * bz, rz = R[2] * bx + R[5] * by + R[8] * bz
-      const px = p.x[0] + rx, py = p.x[1] + ry, pz = p.x[2] + rz
-      let pen = 0, nx = 0, ny = 1, nz = 0
-      if (contact(px, py, pz, p.s, 0.25)) (pen = CT.pen), (nx = CT.nx), (ny = CT.ny), (nz = CT.nz), (p.s = CT.s)
-      else { const gy = ground(px, pz); if (py < gy) { pen = gy - py; const e = 0.5, hx = ground(px + e, pz) - ground(px - e, pz), hz = ground(px, pz + e) - ground(px, pz - e), l = Math.hypot(hx, 2 * e, hz); (nx = -hx / l), (ny = (2 * e) / l), (nz = -hz / l) } }
-      if (pen <= 0) continue
-      const vx = p.v[0] + p.w[1] * rz - p.w[2] * ry, vy = p.v[1] + p.w[2] * rx - p.w[0] * rz, vz = p.v[2] + p.w[0] * ry - p.w[1] * rx, vn = vx * nx + vy * ny + vz * nz
-      const Fn = Math.max(0, 6000 * pen - 60 * vn), tx = vx - vn * nx, ty = vy - vn * ny, tz = vz - vn * nz, tl = Math.hypot(tx, ty, tz), Ff = Math.min(0.35 * Fn, 80 * tl) / (tl || 1)
-      const cx = nx * Fn - tx * Ff, cy = ny * Fn - ty * Ff, cz = nz * Fn - tz * Ff
-      F[0] += cx, (F[1] += cy), (F[2] += cz), (Tq[0] += ry * cz - rz * cy), (Tq[1] += rz * cx - rx * cz), (Tq[2] += rx * cy - ry * cx)
+  // snow knocked loose: off the ground where a present lands, off a bough it goes through, off a roof or a bench (live)
+  const NPF = 900, puffs = pts(NPF, false, haze.clone().multiplyScalar(0.3)), PF = { x: new Float32Array(NPF * 3), v: new Float32Array(NPF * 3), age: new Float32Array(NPF).fill(9), life: new Float32Array(NPF).fill(1), n: 0 }
+  const puff = (x, y, z, n, f) => { for (let j = 0; j < n; j++) { const q = PF.n++ % NPF, o = f(j); PF.x.set([x + o[0], y + o[1], z + o[2]], q * 3), PF.v.set([o[3], o[4], o[5]], q * 3), (PF.age[q] = 0), (PF.life[q] = o[6]) } }
+  const stepPuffs = dt => {
+    const pa = puffs.geometry.attributes.position, aa = puffs.geometry.attributes.a, dr = Math.exp(-2.6 * dt)
+    for (let q = 0; q < NPF; q++) {
+      const a = (PF.age[q] += dt), L = PF.life[q]; if (a > L) { pa.setXYZ(q, 0, -999, 0); continue }
+      const k = q * 3; PF.v[k] *= dr, (PF.v[k + 1] = PF.v[k + 1] * dr - 4.5 * dt), (PF.v[k + 2] *= dr)
+      PF.x[k] += PF.v[k] * dt, (PF.x[k + 1] += PF.v[k + 1] * dt), (PF.x[k + 2] += PF.v[k + 2] * dt)
+      pa.setXYZ(q, PF.x[k], PF.x[k + 1], PF.x[k + 2]), aa.setXY(q, Math.pow(1 - a / L, 1.5) * 0.8, 0.05 + 0.22 * Math.min(a, 1))
     }
-    for (let k = 0; k < 3; k++) (p.v[k] += (F[k] / PB.m) * dt), (p.x[k] += p.v[k] * dt), (Tq[k] -= 0.02 * p.w[k])
-    const wb = [0, 1, 2].map(k => R[k * 3] * p.w[0] + R[k * 3 + 1] * p.w[1] + R[k * 3 + 2] * p.w[2]), tb = [0, 1, 2].map(k => R[k * 3] * Tq[0] + R[k * 3 + 1] * Tq[1] + R[k * 3 + 2] * Tq[2])
-    const Lb = wb.map((w, k) => w * PIb[k]), gy2 = [wb[1] * Lb[2] - wb[2] * Lb[1], wb[2] * Lb[0] - wb[0] * Lb[2], wb[0] * Lb[1] - wb[1] * Lb[0]]
-    for (let k = 0; k < 3; k++) wb[k] += ((tb[k] - gy2[k]) / PIb[k]) * dt
-    p.w = [R[0] * wb[0] + R[3] * wb[1] + R[6] * wb[2], R[1] * wb[0] + R[4] * wb[1] + R[7] * wb[2], R[2] * wb[0] + R[5] * wb[1] + R[8] * wb[2]], (p.q = qint(p.q, p.w, dt))
+    pa.needsUpdate = true, (aa.needsUpdate = true)
+  }
+  // the deepest contact of a point (grown to a sphere of radius rad) with the boxes and cylinders in its cell
+  const HIT = { pen: 0, nx: 0, ny: 0, nz: 0 }
+  const colAt = (px, py, pz, rad) => {
+    HIT.pen = 0; const L = COLG.get(ckey(Math.floor(px / CSZ), Math.floor(pz / CSZ))); if (!L) return 0
+    for (const c of L) {
+      let pen = 0, nx = 0, ny = 0, nz = 0
+      if (c.t === 0) {
+        const e = c.e, h = c.h, dx = px - e[12], dy = py - e[13], dz = pz - e[14]
+        const l0 = dx * e[0] + dy * e[1] + dz * e[2], l1 = dx * e[4] + dy * e[5] + dz * e[6], l2 = dx * e[8] + dy * e[9] + dz * e[10]
+        const o0 = l0 - clamp(l0, -h[0], h[0]), o1 = l1 - clamp(l1, -h[1], h[1]), o2 = l2 - clamp(l2, -h[2], h[2]), d = Math.hypot(o0, o1, o2)
+        if (d > 0) { if (d >= rad) continue; pen = rad - d; const a = o0 / d, b = o1 / d, g = o2 / d; (nx = a * e[0] + b * e[4] + g * e[8]), (ny = a * e[1] + b * e[5] + g * e[9]), (nz = a * e[2] + b * e[6] + g * e[10]) }
+        else { const q0 = h[0] - Math.abs(l0), q1 = h[1] - Math.abs(l1), q2 = h[2] - Math.abs(l2), k = q0 < q1 ? (q0 < q2 ? 0 : 2) : q1 < q2 ? 1 : 2, sg = Math.sign([l0, l1, l2][k]) || 1; pen = rad + [q0, q1, q2][k]; (nx = sg * e[k * 4]), (ny = sg * e[k * 4 + 1]), (nz = sg * e[k * 4 + 2]) }
+      } else if (c.t === 1) {
+        const dx = px - c.x, dz = pz - c.z, r = Math.hypot(dx, dz), qr = Math.min(r, c.r), qy = clamp(py, c.y0, c.y1), orr = r - qr, oy = py - qy, d = Math.hypot(orr, oy)
+        if (d > 0) { if (d >= rad) continue; pen = rad - d; const ux = r > 1e-6 ? dx / r : 1, uz = r > 1e-6 ? dz / r : 0; (nx = (ux * orr) / d), (ny = oy / d), (nz = (uz * orr) / d) }
+        else { const qs = c.r - r, qt = c.y1 - py, qb = py - c.y0; if (qs < qt && qs < qb) { pen = rad + qs; (nx = r > 1e-6 ? dx / r : 1), (nz = r > 1e-6 ? dz / r : 0) } else if (qt < qb) (pen = rad + qt), (ny = 1); else (pen = rad + qb), (ny = -1) }
+      } else continue
+      if (pen > HIT.pen) (HIT.pen = pen), (HIT.nx = nx), (HIT.ny = ny), (HIT.nz = nz)
+    }
+    return HIT.pen
+  }
+  // the pine (or the finish tree) whose boughs a point is in, and how deep (0 at the tips, 1 at the trunk)
+  const boughsAt = (px, py, pz) => {
+    const L = COLG.get(ckey(Math.floor(px / CSZ), Math.floor(pz / CSZ))); if (!L) return null
+    for (const c of L) { if (c.t !== 2 || py < c.yb || py > c.yt) continue; const r = Math.hypot(px - c.x, pz - c.z), R = (c.R * (c.yt - py)) / (c.yt - c.yb) + 0.25; if (r < R) return [c, 1 - r / R] }
+    return null
+  }
+  // a force between a present and the world (or another present, o) at a point r from its centre (ro from o's), as a
+  // spring-damper along the normal with Coulomb friction across it; remembers the hardest knock for the snow it throws
+  const push = (p, rx, ry, rz, nx, ny, nz, pen, k, c, mu, kind, o, ox, oy, oz, st = 700) => {
+    let vx = p.v[0] + p.w[1] * rz - p.w[2] * ry, vy = p.v[1] + p.w[2] * rx - p.w[0] * rz, vz = p.v[2] + p.w[0] * ry - p.w[1] * rx
+    if (o) (vx -= o.v[0] + o.w[1] * oz - o.w[2] * oy), (vy -= o.v[1] + o.w[2] * ox - o.w[0] * oz), (vz -= o.v[2] + o.w[0] * oy - o.w[1] * ox)
+    const vn = vx * nx + vy * ny + vz * nz, Fn = Math.max(0, k * Math.min(pen, 0.2) - c * vn), tx = vx - vn * nx, ty = vy - vn * ny, tz = vz - vn * nz, tl = Math.hypot(tx, ty, tz), Ff = Math.min(mu * Fn, st * tl) / (tl || 1)
+    const cx = nx * Fn - tx * Ff, cy = ny * Fn - ty * Ff, cz = nz * Fn - tz * Ff
+    p.F[0] += cx, (p.F[1] += cy), (p.F[2] += cz), (p.T[0] += ry * cz - rz * cy), (p.T[1] += rz * cx - rx * cz), (p.T[2] += rx * cy - ry * cx)
+    if (o) (o.F[0] -= cx), (o.F[1] -= cy), (o.F[2] -= cz), (o.T[0] -= oy * cz - oz * cy), (o.T[1] -= oz * cx - ox * cz), (o.T[2] -= ox * cy - oy * cx)
+    if (o && o.sleep && -vn > 0.25) (o.sleep = false), (o.calm = 0)
+    if (-vn > p.imp.s) Object.assign(p.imp, { s: -vn, x: p.x[0] + rx, y: p.x[1] + ry, z: p.x[2] + rz, nx, ny, nz, kind })
+  }
+  const PR = Math.min(...PB.h)   // the sphere inside the box, for thin things (rails, poles) that pass between its corners
+  const corner = (p, c, o) => { const R = p.R, bx = (c & 1 ? 1 : -1) * PB.h[0], by = (c & 2 ? 1 : -1) * PB.h[1], bz = (c & 4 ? 1 : -1) * PB.h[2]; (o[0] = R[0] * bx + R[3] * by + R[6] * bz), (o[1] = R[1] * bx + R[4] * by + R[7] * bz), (o[2] = R[2] * bx + R[5] * by + R[8] * bz); return o }
+  const cr = [0, 0, 0]
+  const stepPresents = (dt) => {
+    const live = presents.filter(p => p.x)
+    for (const p of live) rot(p.q, p.R || (p.R = new Float64Array(9))), (p.F = [0, -PB.m * G, 0]), (p.T = [0, 0, 0])
+    for (const p of live) {
+      if (p.sleep) continue
+      for (let c = 0; c < 8; c++) {
+        const [rx, ry, rz] = corner(p, c, cr), px = p.x[0] + rx, py = p.x[1] + ry, pz = p.x[2] + rz
+        // the ice of the trough, or the snow of the mountainside
+        if (contact(px, py, pz, p.s, 0.25)) (p.s = CT.s), push(p, rx, ry, rz, CT.nx, CT.ny, CT.nz, CT.pen, 6000, 60, 0.35, 'ice', null, 0, 0, 0, 80)
+        else { const gy = ground(px, pz); if (py < gy) { const e = 0.5, hx = ground(px + e, pz) - ground(px - e, pz), hz = ground(px, pz + e) - ground(px, pz - e), l = Math.hypot(hx, 2 * e, hz); push(p, rx, ry, rz, -hx / l, (2 * e) / l, -hz / l, gy - py, 6000, 300, 0.6, 'snow') } }
+        // everything standing on it
+        if (colAt(px, py, pz, 0) > 0) push(p, rx, ry, rz, HIT.nx, HIT.ny, HIT.nz, HIT.pen, 20000, 160, 0.4, 'thing')
+      }
+      if (colAt(p.x[0], p.x[1], p.x[2], PR) > 0) push(p, 0, 0, 0, HIT.nx, HIT.ny, HIT.nz, HIT.pen, 20000, 160, 0.4, 'thing')
+      // through the boughs: they drag at it (harder nearer the trunk), set it spinning, and the tree sways and sheds its snow
+      const B = boughsAt(p.x[0], p.x[1], p.x[2])
+      if (B) {
+        const [c, u] = B, v = Math.hypot(...p.v), kd = (2 + 7 * u) * v
+        for (let k = 0; k < 3; k++) (p.F[k] -= kd * p.v[k]), (p.T[k] -= 0.6 * p.w[k])
+        if (p.tree !== c && v > 1.5) {
+          const hv = Math.hypot(p.v[0], p.v[2]) || 1
+          if (c.ti >= 0) WOB.set(c.ti, { t0: nowT, ax: p.v[2] / hv, az: -p.v[0] / hv, a: Math.min(0.06, 0.0008 * PB.m * v) })
+          const [x, y, z] = p.x, n = Math.round(clamp(v * 4, 15, 70))
+          puff(x, y, z, n, j => { const a = rr(TAU), r = rr(0.2, 1.8), h = rr(-0.5, 2.5); return [Math.cos(a) * r, h, Math.sin(a) * r, p.v[0] * 0.15 + rr(-0.6, 0.6), rr(-0.3, 0.8), p.v[2] * 0.15 + rr(-0.6, 0.6), rr(1.5, 3)] })
+          puff(c.x, y + 1.5, c.z, 25, j => { const a = rr(TAU), r = rr(0.3, (c.R * (c.yt - y)) / (c.yt - c.yb)), h = rr(0, c.yt - y - 1.5); return [Math.cos(a) * r, h, Math.sin(a) * r, rr(-0.4, 0.4), rr(-0.5, 0), rr(-0.4, 0.4), rr(1.8, 3.2)] })
+        }
+      }
+      p.tree = B ? B[0] : null
+    }
+    // presents on presents: the axis (of the six face normals) along which the two boxes overlap least is the contact
+    // normal; every corner of either box that is past the other's extent along it pushes there
+    const ext = (R, ux, uy, uz) => PB.h[0] * Math.abs(R[0] * ux + R[1] * uy + R[2] * uz) + PB.h[1] * Math.abs(R[3] * ux + R[4] * uy + R[5] * uz) + PB.h[2] * Math.abs(R[6] * ux + R[7] * uy + R[8] * uz)
+    for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+      const a = live[i], b = live[j], dx = a.x[0] - b.x[0], dy = a.x[1] - b.x[1], dz = a.x[2] - b.x[2]
+      if (a.sleep && b.sleep) continue
+      if (dx * dx + dy * dy + dz * dz > 2.2) continue
+      let best = 1e9, nx = 0, ny = 0, nz = 0, sep = false
+      for (let k = 0; k < 6 && !sep; k++) {
+        const R = k < 3 ? b.R : a.R, ux = R[(k % 3) * 3], uy = R[(k % 3) * 3 + 1], uz = R[(k % 3) * 3 + 2], sd = dx * ux + dy * uy + dz * uz, o = ext(a.R, ux, uy, uz) + ext(b.R, ux, uy, uz) - Math.abs(sd)
+        if (o <= 0) sep = true; else if (o < best) (best = o), (nx = Math.sign(sd || 1) * ux), (ny = Math.sign(sd || 1) * uy), (nz = Math.sign(sd || 1) * uz)
+      }
+      if (sep) continue
+      const ea = ext(a.R, nx, ny, nz), eb = ext(b.R, nx, ny, nz)
+      for (let c = 0; c < 8; c++) {
+        const [rx, ry, rz] = corner(a, c, cr), ox = dx + rx, oy = dy + ry, oz = dz + rz, d = eb - (ox * nx + oy * ny + oz * nz)
+        if (d > 0 && d < best + 0.05) push(a, rx, ry, rz, nx, ny, nz, d, 12000, 100, 0.4, 'gift', b, ox, oy, oz)
+      }
+      for (let c = 0; c < 8; c++) {
+        const [rx, ry, rz] = corner(b, c, cr), ox = rx - dx, oy = ry - dy, oz = rz - dz, d = ea + (ox * nx + oy * ny + oz * nz)
+        if (d > 0 && d < best + 0.05) push(b, rx, ry, rz, -nx, -ny, -nz, d, 12000, 100, 0.4, 'gift', a, ox, oy, oz)
+      }
+    }
+    // integrate: Newton for the centre, Euler's equations (in the box's own axes) for the spin. One that has lain still
+    // for a moment sleeps (its friction can't creep) until something knocks it
+    for (const p of live) {
+      if (p.sleep) continue
+      const R = p.R, F = p.F, Tq = p.T
+      for (let k = 0; k < 3; k++) (p.v[k] += (F[k] / PB.m) * dt), (p.x[k] += p.v[k] * dt), (Tq[k] -= 0.02 * p.w[k])
+      const wb = [0, 1, 2].map(k => R[k * 3] * p.w[0] + R[k * 3 + 1] * p.w[1] + R[k * 3 + 2] * p.w[2]), tb = [0, 1, 2].map(k => R[k * 3] * Tq[0] + R[k * 3 + 1] * Tq[1] + R[k * 3 + 2] * Tq[2])
+      const Lb = wb.map((w, k) => w * PIb[k]), gy2 = [wb[1] * Lb[2] - wb[2] * Lb[1], wb[2] * Lb[0] - wb[0] * Lb[2], wb[0] * Lb[1] - wb[1] * Lb[0]]
+      for (let k = 0; k < 3; k++) wb[k] += ((tb[k] - gy2[k]) / PIb[k]) * dt
+      p.w = [R[0] * wb[0] + R[3] * wb[1] + R[6] * wb[2], R[1] * wb[0] + R[4] * wb[1] + R[7] * wb[2], R[2] * wb[0] + R[5] * wb[1] + R[8] * wb[2]], (p.q = qint(p.q, p.w, dt))
+      p.calm = Math.hypot(...p.v) < 0.08 && Math.hypot(...p.w) < 0.15 ? (p.calm || 0) + dt : 0
+      if (p.calm > 0.6) (p.sleep = true), (p.v = [0, 0, 0]), (p.w = [0, 0, 0])
+    }
+  }
+  // a frame of presents: substeps, then the snow each knock throws up
+  const presentsFrame = dt => {
+    if (!presents.length) return
+    for (const p of presents) p.imp = { s: 0 }
+    const n = Math.max(1, Math.ceil(dt * 480)); for (let i = 0; i < n; i++) stepPresents(dt / n)
+    for (const p of presents) {
+      const h = p.imp; if (h.s < 2 || nowT - (p.puffT || -9) < 0.12) continue
+      p.puffT = nowT
+      const n = Math.round(clamp(h.s * (h.kind === 'snow' ? 6 : 3), 6, 60)), sp = h.s * (h.kind === 'snow' ? 0.35 : 0.2)
+      if (h.kind !== 'gift') puff(h.x, h.y, h.z, n, () => { const a = rr(TAU), s1 = rr(0.3, 1), tx = Math.cos(a), tz = Math.sin(a); return [rr(-0.2, 0.2), rr(0, 0.1), rr(-0.2, 0.2), h.nx * sp * s1 + tx * sp * rr(0.3, 1), h.ny * sp * s1 + rr(0, 0.5), h.nz * sp * s1 + tz * sp * rr(0.3, 1), rr(0.8, 2)] })
+    }
   }
 
   // ---- per frame
@@ -1609,6 +1745,6 @@ go("santa's run", ({ scene, camera, renderer, composer }) => {
     cheers.forEach((c, i) => (cheer.value[i] = c * (0.6 + 0.4 * Math.abs(Math.sin(p * TAU * 57 + i)))))
     sprayAll(t)
     // presents in flight and tumbling (live only)
-    if (!REC) for (const pr of presents) { for (let i = 0; i < 6; i++) stepPresent(pr, dt / 6); pr.mesh.position.fromArray(pr.x), pr.mesh.quaternion.set(...pr.q) }
+    if (!REC) { presentsFrame(dt), stepPuffs(dt); for (const pr of presents) pr.mesh.position.fromArray(pr.x), pr.mesh.quaternion.set(...pr.q) }
   }
 }, { loop: LOOP, eye: [0, 30, 60], fog: 0.0042, bloom: 0.6, parallax: 0, drift: 0, poster: 0.3, dpr: 1.5 })
