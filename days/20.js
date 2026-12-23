@@ -1,10 +1,12 @@
 // 20 · luminarias: it's snowing on the washing, out in a meadow that runs on past the dark. Twenty paper bags stand in a
-// ring round the line, each weighted with sand and holding a tea light, their walls glowing and a star punched in each
-// so the flame shows through; the snow comes down through the light on the same wind that moves the grass and the cloth.
-// The blades thick round the line, thinning and softening out of focus into the field beyond; a cold light behind
-// (the colour of the solstice air) throws the cloth's shadows over the snowy grass. Stroke the grass and the gust runs
-// through it, through the washing and the snow; take a corner of the cloth and pull, let go and it flies.
-// Day 20, twenty lights: the luminarias.
+// ring round the line, each weighted with sand and holding a tea light, their walls glowing and a star punched in each so
+// the flame shows through; a string of old coloured bulbs is swagged between the posts in front of the cloth, swinging.
+// The snow comes down hard on the same wind that moves the grass and the cloth, onto bare grass: it settles in specks on
+// the thatch, joins up, and rises, burying the blades from the roots; it loads the faces of the blades that bow over till
+// they bow further. A gust — the breeze at its strongest, or your stroke — or the cloth dragging through the grass knocks
+// the clumps off them, the blades spring back, and the loose powder lifts and streams low along the surface. A cold light behind
+// (the colour of the solstice air) throws the cloth's shadows over the snow. Take a corner of the cloth and pull, let go
+// and it flies. Day 20: twenty luminarias (and a string of twenty lights for the season).
 import { go, THREE, U, TAU, REC, C } from '../lib/stage.js'
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js'
 
@@ -41,8 +43,11 @@ const halo = (color, size = 1, o = 1) => { const s = new THREE.Sprite(new THREE.
 // posts — is lit by them in its shader, the cloth translucent to the ones behind it (warm backlight), thinner in its weave
 // than in its doubled hems. One shadow-casting key throws the cloth's moving shadows.
 
-const NL = 20
+const NL = 40, NSH = 20 // the twenty luminarias (lights in bags: shielded, see SHIELD) and the twenty bulbs of the string
 const FIELD = [-6, 6, -8, 4], MID = [0, -0.3], DIG = 0.1 // where the grass grows (x0 x1 z0 z1, past the frame on every side), its thickest point, how deep the posts go
+// the snow lying: none at first (it starts on bare grass); it builds toward DMAX with a time constant of TFALL seconds,
+// deeper on the drifts and thinner in the scours (sH, the same in every shader), burying the grass from the roots up
+const FALL = { value: 0 }, DMAX = 0.11, TFALL = 70
 const POSTX = 1.02, POSTZ = -0.34, POSTH = 1.46, LINEY = 1.38
 
 // ---------------------------------------------------------------- shared GLSL: noise, and the array lights
@@ -56,16 +61,30 @@ const NOISE = `
   float fb(vec2 p){ float s = 0., a = .5; for (int i = 0; i < 4; i++) { s += a * vn(p); p = mat2(.8, -.6, .6, .8) * p * 2.03 + 7.; a *= .5; } return s / .9375; }
   float fb(vec3 p){ float s = 0., a = .5; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + 7.; a *= .5; } return s / .9375; }
 `
+// the drifts' shape, baked once (32 m round the washing, 6 cm cells): depth = FALL × this
+const DG = [-16, -18], DGS = 32, DGN = 512, DGA = new Float32Array(DGN * DGN), DGB = new Uint8Array(DGN * DGN * 4)
+for (let j = 0; j < DGN; j++) for (let i = 0; i < DGN; i++) {
+  const x = DG[0] + ((i + 0.5) / DGN) * DGS, z = DG[1] + ((j + 0.5) / DGN) * DGS, k = j * DGN + i
+  DGA[k] = clamp(0.5 + 0.9 * fbm2(x * 0.42 + 3, z * 0.42 + 3, 4) + 0.3 * (fbm2(x * 1.9 - 5, z * 1.9 - 5, 3) - 0.5), 0, 1.99), (DGB[k * 4] = (DGA[k] / 2) * 255)
+}
+const depTex = new THREE.DataTexture(DGB, DGN, DGN, THREE.RGBAFormat, THREE.UnsignedByteType)
+depTex.magFilter = depTex.minFilter = THREE.LinearFilter, (depTex.needsUpdate = true)
+const snowAt = (x, z) => { // the depth lying at (x, z), as the shaders have it
+  const fx = clamp(((x - DG[0]) / DGS) * DGN - 0.5, 0, DGN - 1.001), fz = clamp(((z - DG[1]) / DGS) * DGN - 0.5, 0, DGN - 1.001), i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * DGN + i
+  return FALL.value * ((DGA[k] * (1 - u) + DGA[k + 1] * u) * (1 - v) + (DGA[k + DGN] * (1 - u) + DGA[k + DGN + 1] * u) * v)
+}
+const SNH = `uniform sampler2D tDep; float sH(vec2 p){ return uFall * 2. * texture2D(tDep, (p - vec2(${DG[0].toFixed(1)}, ${DG[1].toFixed(1)})) / ${DGS.toFixed(1)}).r; }`
 const LP = Array.from({ length: NL }, () => new THREE.Vector4(0, -10, 0, 0))
 const LC = Array.from({ length: NL }, () => new THREE.Color(0, 0, 0))
 // how much of the twenty lights' sideways light gets out (1: bare flames; less: lights in bags, only up through the top)
 const SHIELD = { value: 1 }
+const CAP = { value: 0 } // how much snow sits on what faces up (posts, line, pegs, sockets)
 const KEY = { KP: { value: V(0, 5, -5) }, KC: { value: new THREE.Color(0, 0, 0) } } // the shadow key, for translucency
 
 // lit(material, { trans, spec, frag, vert, key }): a standard/physical material lit as well by the twenty array lights (wrapped
 // diffuse, a soft specular, and light through it from behind as `lTrans`, which a material's own code may change per pixel)
 const lit = (m, o = {}) => {
-  const u = { LP: { value: LP }, LC: { value: LC }, uTrans: { value: o.trans ?? 0 }, uSpec: { value: new THREE.Vector2(...(o.spec ?? [24, 0.15])) }, uWrap: { value: o.wrap ?? 0.2 }, uShield: o.noShield ? { value: 1 } : SHIELD, ...KEY, uT: U.time, ...(o.uniforms || {}) }
+  const u = { LP: { value: LP }, LC: { value: LC }, uTrans: { value: o.trans ?? 0 }, uSpec: { value: new THREE.Vector2(...(o.spec ?? [24, 0.15])) }, uWrap: { value: o.wrap ?? 0.2 }, uShield: o.noShield ? { value: 1 } : SHIELD, uCap: CAP, ...KEY, uT: U.time, ...(o.uniforms || {}) }
   m.userData.u = u
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, u)
@@ -80,17 +99,21 @@ const lit = (m, o = {}) => {
       ${o.vl || ''}`)
     if (o.vl) s.vertexShader = 'varying vec3 vLD, vLT;\n' + s.vertexShader
     s.fragmentShader = `#define NL ${NL}
+      #define NSH ${NSH}
       varying vec3 vWP, vWN; uniform vec4 LP[NL]; uniform vec3 LC[NL]; uniform vec3 KP, KC; uniform float uTrans, uWrap, uT, uShield; uniform vec2 uSpec;
       ${o.vl ? 'varying vec3 vLD, vLT;' : ''}
       ${NOISE} ${o.fhead || ''}\n` + s.fragmentShader
     s.fragmentShader = s.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n float lTrans = uTrans; vec3 lTint = vec3(1.); float lSpec = uSpec.y;')
     if (o.frag) s.fragmentShader = o.frag(s.fragmentShader)
+    if (o.cap) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.64, .67, .75), uCap * smoothstep(${o.cap[0].toFixed(2)}, ${o.cap[1].toFixed(2)}, normalize(vWN).y) * (.7 + .3 * vn(vWP.xz * 90. + vWP.y * 40.)));`)
+      .replace('uniform vec2 uSpec;', 'uniform vec2 uSpec; uniform float uCap;')
     s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', `
       { vec3 wn = normalize(vWN) * (gl_FrontFacing ? 1. : -1.), Vd = normalize(cameraPosition - vWP), acc = vec3(0.), sp = vec3(0.);
-        ${o.vl ? 'acc = vLD + vLT * lTrans * lTint;' : ''}
-        for (int i = 0; i < ${o.vl ? 0 : 'NL'}; i++) {
+        ${o.vl ? 'acc = vLD + vLT * lTrans * lTint;' : ''}${o.lmf || ''}
+        for (int i = 0; i < ${o.vl || o.lmf ? 0 : 'NL'}; i++) {
           vec3 L = LP[i].xyz - vWP; float d2 = dot(L, L) + 1e-4; L *= inversesqrt(d2);
-          float att = LP[i].w / (d2 + .006) * mix(uShield, 1., smoothstep(.35, .8, -L.y)), nd = dot(wn, L);
+          float att = LP[i].w / (d2 + .006) * mix(i < NSH ? uShield : 1., 1., smoothstep(.35, .8, -L.y)), nd = dot(wn, L);
           acc += LC[i] * att * (max((nd + uWrap) / (1. + uWrap), 0.) + lTrans * max(-nd, 0.) * lTint);
           sp += LC[i] * att * pow(max(dot(wn, normalize(L + Vd)), 0.), uSpec.x) * step(0., nd);
         }
@@ -198,19 +221,31 @@ const LMT = new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType, d
 LMT.texture.magFilter = LMT.texture.minFilter = THREE.LinearFilter, (LMT.texture.generateMipmaps = false)
 const lmScene = new THREE.Scene(), lmCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
 lmScene.add(Object.assign(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-  uniforms: { LP: { value: LP }, LC: { value: LC }, uShield: SHIELD }, depthTest: false, depthWrite: false,
+  uniforms: { LP: { value: LP }, LC: { value: LC }, uShield: SHIELD, uFall: FALL }, depthTest: false, depthWrite: false,
   vertexShader: 'varying vec2 vU; void main(){ vU = uv; gl_Position = vec4(position.xy, 0., 1.); }',
   fragmentShader: `#define NL ${NL}
-    uniform vec4 LP[NL]; uniform vec3 LC[NL]; uniform float uShield; varying vec2 vU;
+    uniform vec4 LP[NL]; uniform vec3 LC[NL]; uniform float uShield, uFall; varying vec2 vU;
+    #define NSH ${NSH}
     void main(){
-      vec3 p = vec3(${LM0[0].toFixed(2)} + vU.x * ${LMS[0].toFixed(2)}, .09, ${LM0[1].toFixed(2)} + vU.y * ${LMS[1].toFixed(2)}), e = vec3(0.);
-      for (int i = 0; i < NL; i++) { vec3 L = LP[i].xyz - p; float d2 = dot(L, L) + 1e-4; L *= inversesqrt(d2); e += LC[i] * LP[i].w / (d2 + .006) * mix(uShield, 1., smoothstep(.35, .8, -L.y)); }
+      vec3 p = vec3(${LM0[0].toFixed(2)} + vU.x * ${LMS[0].toFixed(2)}, .06 + uFall, ${LM0[1].toFixed(2)} + vU.y * ${LMS[1].toFixed(2)}), e = vec3(0.);
+      for (int i = 0; i < NL; i++) { vec3 L = LP[i].xyz - p; float d2 = dot(L, L) + 1e-4; L *= inversesqrt(d2); e += LC[i] * LP[i].w / (d2 + .006) * mix(i < NSH ? uShield : 1., 1., smoothstep(.35, .8, -L.y)); }
       vec2 q = abs(vU - .5) * 2.; e *= smoothstep(1., .85, max(q.x, q.y)); // nothing much is left at the edge; fade to it
       gl_FragColor = vec4(e, 1.);
     }`,
 })), { frustumCulled: false }))
 const LMGLSL = `{ vec2 lu = (vWP.xz - vec2(${LM0[0].toFixed(2)}, ${LM0[1].toFixed(2)})) / vec2(${LMS[0].toFixed(2)}, ${LMS[1].toFixed(2)});
   vec3 E = all(greaterThan(lu, vec2(0.))) && all(lessThan(lu, vec2(1.))) ? texture2D(tLM, lu).rgb : vec3(0.); vLD = E * .55; vLT = E * .45; }`
+
+const LMF = `{ vec2 lu = (vWP.xz - vec2(${LM0[0].toFixed(2)}, ${LM0[1].toFixed(2)})) / vec2(${LMS[0].toFixed(2)}, ${LMS[1].toFixed(2)});
+  acc = all(greaterThan(lu, vec2(0.))) && all(lessThan(lu, vec2(1.))) ? texture2D(tLM, lu).rgb : vec3(0.); }`
+
+// ---------------------------------------------------------------- snow on the blades: how much each patch of grass is carrying
+// (0..1, 6 cm cells over the field). It builds while it snows; a gust (your stroke, or a hard one in the breeze) or the cloth
+// dragging through the grass shakes it off in puffs, and the blades, unloaded, spring back up
+const SNN = 192, SNX = (FIELD[1] - FIELD[0]) / SNN, SNZ = (FIELD[3] - FIELD[2]) / SNN
+const SL = new Float32Array(SNN * SNN), SLB = new Uint8Array(SNN * SNN * 4)
+const snowTex = new THREE.DataTexture(SLB, SNN, SNN, THREE.RGBAFormat, THREE.UnsignedByteType)
+snowTex.magFilter = snowTex.minFilter = THREE.LinearFilter
 
 // ================================================================ the meadow
 // o: { exclude(x,z), frost (0..1), snowOn (0..1: snow lying on the turf), breeze (m/s), dir (radians, the way it blows),
@@ -241,23 +276,46 @@ const meadow = ({ scene, camera, renderer, composer }, o = {}) => {
 
   // ------------------------------------------------ the ground: thatch and roots under the blades, the field's colour further off,
   // the snow lying on it in drifts; it takes the cloth's shadows and the pools of the lights, and fades into the fog
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(140, 140).rotateX(-Math.PI / 2), lit(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }), {
-    key: 'ground', uniforms: { G0: { value: G0 }, frost: { value: o.frost ?? 0 }, snowOn: { value: o.snowOn ?? 0 } }, fhead: 'uniform vec3 G0; uniform float frost, snowOn;',
+  // (a grid packed tight round the washing and stretched out to the horizon: the snow's surface is real geometry, so it
+  // buries the blades from the roots up as it rises)
+  const groundG = (() => {
+    const N = 320, pos = [], idx = [], f = u => 7.5 * u + 62.5 * Math.pow(u, 7)
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) pos.push(f((i / N) * 2 - 1) + MID[0], 0, f((j / N) * 2 - 1) + MID[1])
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + 1, c = a + N + 1, d = c + 1; idx.push(a, c, b, b, c, d) }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)), g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, k) => (k % 3 === 1 ? 1 : 0)), 3)), g.setIndex(idx)
+    return g
+  })()
+  const ground = new THREE.Mesh(groundG, lit(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }), {
+    key: 'ground', lmf: LMF, wrap: 0.3, uniforms: { G0: { value: G0 }, tLM: { value: LMT.texture }, frost: { value: o.frost ?? 0 }, uFall: FALL, tDep: { value: depTex } },
+    vhead: 'uniform float uFall; varying float vDep;' + NOISE + SNH,
+    vert: s => s.replace('#include <beginnormal_vertex>', `
+        vec2 gp = position.xz; float h0 = sH(gp), ee = .05; vDep = h0;
+        vec3 objectNormal = normalize(vec3(h0 - sH(gp + vec2(ee, 0.)), ee, h0 - sH(gp + vec2(0., ee))));`)
+      .replace('#include <begin_vertex>', 'vec3 transformed = vec3(position.x, h0, position.z);'),
+    fhead: 'uniform vec3 G0; uniform float frost; uniform sampler2D tLM; varying float vDep; float gSpk = 0., gSn = 0.; vec3 gE = vec3(0.);',
     frag: s => s.replace('#include <color_fragment>', `#include <color_fragment>
       { vec2 p = vWP.xz; float r = length(p - vec2(${MID[0].toFixed(1)}, ${MID[1].toFixed(1)}));
-        float n = fb(p * .55 + 3.), n2 = fb(p * 1.6 - 9.), th = fb(p * 18.), f = vn(p * 160.);
-        vec3 c = mix(vec3(.04, .045, .02), vec3(.11, .12, .05), th * .7 + f * .3);
-        c = mix(c, G0 * (.6 + .5 * n + .2 * n2), smoothstep(1.2, 4.5, r));
-        float sn = snowOn * clamp(.4 + .5 * smoothstep(.35, .7, fb(p * 4. + 1.)) + .3 * (n2 - .5), 0., 1.);
-        c = mix(c, vec3(.55, .58, .66) * (.85 + .15 * n2), sn);
+        float n = fb(p * .55 + 3.), n2 = fb(p * 1.6 - 9.), th = fb(p * 18.);
+        vec3 c = mix(vec3(.04, .045, .02), G0 * (.6 + .5 * n), smoothstep(1.2, 4.5, r) * .5 + th * .3);
+        // the first snow lies in specks and patches on the thatch between the blades; as it deepens they join up and close over
+        float tn = .6 * fb(p * 11. + 4.) + .4 * vn(p * 70.), sn = clamp((vDep / .03 - .9 * tn + .15) * 1.8, 0., 1.); sn = sn * sn * (3. - 2. * sn); gSn = sn;
+        c = mix(c, vec3(.6, .63, .71) * (.9 + .1 * n2), sn);
         c = mix(c, c * vec3(1.05, 1.1, 1.25) + .03, frost * .3);
-        diffuseColor.rgb = c; }`),
+        // glitter: a crystal here and there turned just right to the eye
+        vec2 gc = floor(p * 90.); float gh = h1(gc), gv = h1(gc + floor(cameraPosition.xz * 9.) * .37);
+        gSpk = sn * step(.985, gh) * smoothstep(.6, 1., gv) * smoothstep(9., 3., length(cameraPosition - vWP));
+        vec2 lu = clamp((p - vec2(${LM0[0].toFixed(2)}, ${LM0[1].toFixed(2)})) / vec2(${LMS[0].toFixed(2)}, ${LMS[1].toFixed(2)}), 0., 1.); gE = texture2D(tLM, lu).rgb;
+        diffuseColor.rgb = c; }`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      { vec2 p = vWP.xz; float e = .01, h0 = fb(p * 7. + 1.), hx = fb((p + vec2(e, 0.)) * 7. + 1.), hz = fb((p + vec2(0., e)) * 7. + 1.);
+        vec3 bump = vec3(-(hx - h0) / e, 0., -(hz - h0) / e) * .012 * gSn;
+        normal = normalize(normal + (viewMatrix * vec4(bump, 0.)).xyz); }`)
+      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n gl_FragColor.rgb += gSpk * (vec3(.5, .55, .7) + gE * 6.);'),
   }))
-  ground.receiveShadow = true, scene.add(ground)
+  ground.receiveShadow = true, (ground.frustumCulled = false), scene.add(ground)
 
   // ------------------------------------------------ the posts and the line
   const wood = lit(new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 0.85 }), {
-    key: 'wood', uniforms: { frost: { value: o.frost ?? 0 } }, fhead: 'uniform float frost;',
+    key: 'wood', cap: [0.5, 0.8], uniforms: { frost: { value: o.frost ?? 0 } }, fhead: 'uniform float frost;',
     frag: s => s.replace('#include <color_fragment>', `#include <color_fragment>
       { vec3 p = vWP; float g = fb(vec2((p.x + p.z) * 60., p.y * 3.)), ring = fract(g * 7. + (p.x - p.z) * 20.);
         vec3 c = mix(vec3(.16, .11, .07), vec3(.34, .25, .16), smoothstep(.2, .8, ring) * .6 + g * .4);
@@ -278,7 +336,7 @@ const meadow = ({ scene, camera, renderer, composer }, o = {}) => {
   }
   const LINE = chain(EYES[0], EYES[1], 56, 1.012, 1 / 0.03)
   const at = x => LINE.reduce((b, id) => (Math.abs(P[id * 3] - x) < Math.abs(P[b * 3] - x) ? id : b), LINE[0])
-  const rope = tubes(1, LINE.length, 0.0032, 5, lit(new THREE.MeshStandardMaterial({ color: 0xb8ad94, roughness: 0.9 }), { key: 'rope', trans: 0.3 }))
+  const rope = tubes(1, LINE.length, 0.0032, 5, lit(new THREE.MeshStandardMaterial({ color: 0xb8ad94, roughness: 0.9 }), { key: 'rope', trans: 0.3, cap: [0.2, 0.7] }))
   rope.castShadow = true, scene.add(rope)
 
   // ------------------------------------------------ the cloths: two ivory linens, a vermilion scarf with a fringe
@@ -330,7 +388,7 @@ const meadow = ({ scene, camera, renderer, composer }, o = {}) => {
   // the pegs: two-pronged wooden clothes-pegs at the pinned corners
   const pegG = (() => { const a = new THREE.BoxGeometry(0.009, 0.072, 0.0065), b = a.clone(); a.translate(0, -0.012, 0.0045), b.translate(0, -0.012, -0.0045); const s = new THREE.CylinderGeometry(0.004, 0.004, 0.016, 8).rotateX(Math.PI / 2); s.translate(0, 0.006, 0); return mergeG3([a, b, s]) })()
   const PEGS = CLOTHS.flatMap(c => [c.at(0, 0), c.at(c.nx - 1, 0)])
-  const pegs = new THREE.InstancedMesh(pegG, lit(new THREE.MeshStandardMaterial({ color: 0xb89a70, roughness: 0.7 }), { key: 'peg' }), PEGS.length)
+  const pegs = new THREE.InstancedMesh(pegG, lit(new THREE.MeshStandardMaterial({ color: 0xb89a70, roughness: 0.7 }), { key: 'peg', cap: [0.5, 0.85] }), PEGS.length)
   pegs.castShadow = true, (pegs.frustumCulled = false), scene.add(pegs)
 
   // ------------------------------------------------ the grass: instanced blades over the whole field, thickest round the line
@@ -366,26 +424,32 @@ const meadow = ({ scene, camera, renderer, composer }, o = {}) => {
   }
   const grass = new THREE.Mesh(blade, lit(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide }), {
     key: 'grass', trans: 0.6, wrap: 0.5, spec: [30, 0.0], vl: LMGLSL,
-    uniforms: { tWind: { value: windTex }, tLM: { value: LMT.texture }, frost: { value: o.frost ?? 0 }, snowOn: { value: o.snowOn ?? 0 } },
-    vhead: 'attribute vec4 ip, ib; uniform sampler2D tWind, tLM; uniform float uT; varying float vT, vS, vH, vN1, vN2; vec3 gPos;' + NOISE,
-    fhead: 'varying float vT, vS, vH, vN1, vN2; uniform float frost, snowOn;',
+    uniforms: { tWind: { value: windTex }, tLM: { value: LMT.texture }, tSnowL: { value: snowTex }, frost: { value: o.frost ?? 0 }, uFall: FALL, tDep: { value: depTex } },
+    vhead: 'attribute vec4 ip, ib; uniform sampler2D tWind, tLM, tSnowL; uniform float uT, uFall; varying float vT, vS, vH, vN1, vN2, vLd, vUp, vAb, vDp, vU2; vec3 gPos;' + NOISE + SNH,
+    fhead: 'varying float vT, vS, vH, vN1, vN2, vLd, vUp, vAb, vDp, vU2; uniform float frost;',
     vert: s => s.replace('#include <beginnormal_vertex>', `
         float t = position.y, u = position.x; vec2 root = ip.xy; float h = ip.z, w0 = ip.w, sd = ib.w;
         vec2 wv = texture2D(tWind, (root + ${(WD / 2).toFixed(1)}) / ${WD.toFixed(1)}).xy * .8;
+        // the snow lying round it holds the buried part still
+        float dep = sH(root), bf = clamp(dep / h, 0., 1.); wv *= 1. - .75 * bf;
         float edge = step(13., ib.z), la = ib.z - edge * 20.;
         vec2 rd = vec2(cos(la), sin(la)); float rest = (.12 + .5 * fract(sd * 7.31)) * (1. + edge * 1.4);
         float sp = length(wv), ph = uT * (4.5 + 3. * fract(sd * 13.7)) + sd * 60. + dot(root, vec2(3.1, 2.3));
-        vec2 b = rd * rest + wv * (.42 / ib.y);
+        // the snow it carries: each blade takes it (and loses it) at its own point, so a patch whitens and clears blade by
+        // blade, not all at once; its weight bows the free part over along its lean
+        float SLd = texture2D(tSnowL, (root - vec2(${FIELD[0].toFixed(1)}, ${FIELD[2].toFixed(1)})) / vec2(${(FIELD[1] - FIELD[0]).toFixed(1)}, ${(FIELD[3] - FIELD[2]).toFixed(1)})).r, th = fract(sd * 5.17) * .6;
+        float ld = smoothstep(th, th + .3, SLd) * (1. - bf);
+        vec2 b = rd * (rest + ld * .55 / ib.y) + wv * (.42 / ib.y) * (1. - .35 * ld);
         float bl = length(b); vec2 D = bl > 1e-4 ? b / bl : rd;
-        b += D * sin(ph) * (.03 + .09 * sp) / ib.y + vec2(-D.y, D.x) * sin(ph * 1.3 + 2.) * .04 * sp;
+        b += D * sin(ph) * (.03 + .09 * sp) * (1. - .6 * ld) / ib.y + vec2(-D.y, D.x) * sin(ph * 1.3 + 2.) * .04 * sp;
         float ang = clamp(length(b), 1e-3, 1.5); D = b / max(length(b), 1e-4);
         float a = ang * t, px = (1. - cos(a)) / ang * h, py = sin(a) / ang * h;
         vec3 Dd = vec3(D.x, 0., D.y), tang = Dd * sin(a) + vec3(0., cos(a), 0.);
         vec3 Sv = vec3(cos(ib.x), 0., sin(ib.x)); Sv = normalize(Sv - tang * dot(Sv, tang) + vec3(1e-4, 0., 0.));
-        float w = w0 * pow(max(1. - t, 0.), .55) * (1. + .25 * sin(t * 3.14159));
-        vec3 objectNormal = normalize(cross(Sv, tang) + Sv * u * .5);
+        float w = w0 * pow(max(1. - t, 0.), .55) * (1. + .25 * sin(t * 3.14159)) + w0 * ld * .4 * smoothstep(.45, .9, t) * (1. - smoothstep(.9, 1., t));
+        vec3 objectNormal = normalize(cross(Sv, tang) + Sv * u * .5); vUp = normalize(cross(Sv, tang)).y;
         gPos = vec3(root.x, 0., root.y) + Dd * px + vec3(0., py, 0.) + Sv * u * w;
-        vT = t; vS = sd; vH = h; vN1 = fb(root * 4. + 2.); vN2 = fb(root * 9.);
+        vT = t; vS = sd; vH = h; vN1 = fb(root * 4. + 2.); vN2 = fb(root * 9.); vLd = ld; vAb = gPos.y - dep; vDp = dep; vU2 = u;
       `).replace('#include <begin_vertex>', 'vec3 transformed = gPos;'),
     frag: s => s.replace('#include <color_fragment>', `#include <color_fragment>
       { float t = vT;
@@ -395,7 +459,19 @@ const meadow = ({ scene, camera, renderer, composer }, o = {}) => {
         // hoarfrost: needles growing on the upper half and the tips, a rime that catches the light
         float fr = frost * smoothstep(.4, .95, t) * step(.35, fract(vS * 17.3));
         c = mix(c, vec3(.5, .55, .66), fr * .75); lSpec *= .5 + fr * 1.5;
-        float sn = snowOn * smoothstep(.45, .8, t) * step(.3, fract(vS * 2.9)) * (.6 + .4 * vN2); c = mix(c, vec3(.6, .63, .7), sn); lTrans *= 1. - sn * .7;
+        // snow sits only on the side of the blade that faces up, where it's bowed over (an upright or edge-on blade sheds it),
+        // in clumps along it
+        float up = gl_FrontFacing ? vUp : -vUp, cl = vn(vec2(t * 9. + vS * 70., vS * 31.));
+        float sn = vLd * smoothstep(.05, .5, up) * smoothstep(.15, .5, t) * smoothstep(.15, .7, cl + .3 * vLd);
+        // and where it comes out of the snow, the snow banked against it and frosting it
+        float gc = smoothstep(.012, .035, vDp); sn = max(sn, smoothstep(.02, .0, vAb) * gc * .85);
+        // the snow lying lights the grass from below: blades over it are never as dark as over bare ground
+        totalEmissiveRadiance += c * vec3(.8, .85, 1.) * (.08 * gc + .03 * smoothstep(.0, .012, vDp)) * (1. - .5 * t);
+        c = mix(c, vec3(.62, .65, .73) * (.9 + .1 * vN2), clamp(sn * 1.1, 0., .85)); lTrans *= 1. - sn * .8;
+        // a blade narrower than a pixel stands for what's round it too: lean it toward the ground behind (else each one
+        // snaps all-dark or all-white against the snow, a salt-and-pepper no eye sees)
+        float px = 2. / max(fwidth(vU2), 1e-4), sub = 1. - clamp(px * .7, 0., 1.);
+        c = mix(c, mix(vec3(.05, .055, .03), vec3(.6, .63, .71), smoothstep(.01, .03, vDp)), sub * .6);
         diffuseColor.rgb = c; lTrans *= 1. - fr * .6; lTint = vec3(.9, 1.1, .5); }`),
   }))
   grass.frustumCulled = false, (grass.receiveShadow = true), scene.add(grass)
@@ -602,7 +678,8 @@ const meadow = ({ scene, camera, renderer, composer }, o = {}) => {
   const flakes = o.flakes ? (() => {
     const N = o.flakes, B = [FIELD[0] + 1, FIELD[1] - 1, FIELD[2] + 1, FIELD[3] - 0.5, 3.2], pos = new Float32Array(N * 3), col = new Float32Array(N * 3), sd = new Float32Array(N), vel = new Float32Array(N)
     seed(77)
-    const spawn = (i, y) => { pos.set([rr(B[0], B[1]), y ?? B[4], rr(B[2], B[3])], i * 3), (sd[i] = rr()), (vel[i] = rr(0.35, 0.75)) }
+    const spawn = (i, y) => { pos.set([rr(B[0], B[1]), y ?? B[4], rr(B[2], B[3])], i * 3), (sd[i] = rr()), (vel[i] = rr(0.45, 0.95)) }
+    let par = 0
     for (let i = 0; i < N; i++) spawn(i, rr(0, B[4]))
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)), g.setAttribute('color', new THREE.BufferAttribute(col, 3)), g.setAttribute('sd', new THREE.BufferAttribute(sd, 1))
     const m = new THREE.ShaderMaterial({
@@ -615,11 +692,13 @@ const meadow = ({ scene, camera, renderer, composer }, o = {}) => {
     const pts = new THREE.Points(g, m); pts.frustumCulled = false, scene.add(pts)
     const w = [0, 0], amb = new THREE.Color(o.flakeAmb ?? 0x8a90b0)
     return { pts, step: dt => {
+      par ^= 1
       for (let i = 0; i < N; i++) {
         const o3 = i * 3, x = pos[o3], y = pos[o3 + 1], z = pos[o3 + 2], s = sd[i]; wind(x, z, w)
         const hf = clamp(y / 0.6, 0.25, 1.1), sw = Math.sin(now * (1.3 + s) + s * 40) * 0.12
         pos[o3] = x + (w[0] * hf * 0.9 + sw) * dt, (pos[o3 + 1] = y - vel[i] * dt), (pos[o3 + 2] = z + (w[1] * hf * 0.9 + Math.cos(now * (1.1 + s) + s * 30) * 0.12) * dt)
-        if (pos[o3 + 1] < 0.06 + 0.06 * s || pos[o3] < B[0] - 0.5 || pos[o3] > B[1] + 0.5 || pos[o3 + 2] < B[2] - 0.5 || pos[o3 + 2] > B[3] + 0.5) spawn(i)
+        if (pos[o3 + 1] < snowAt(pos[o3], pos[o3 + 2]) + 0.01 + 0.05 * s || pos[o3] < B[0] - 0.5 || pos[o3] > B[1] + 0.5 || pos[o3 + 2] < B[2] - 0.5 || pos[o3 + 2] > B[3] + 0.5) spawn(i)
+        if ((i & 1) !== par) continue
         let r = amb.r, gg = amb.g, b = amb.b
         for (let k = 0; k < NL; k++) { const L = LP[k], dx = L.x - pos[o3], dy = L.y - pos[o3 + 1], dz = L.z - pos[o3 + 2], a = L.w / (dx * dx + dy * dy + dz * dz + 0.01) * 0.25; r += LC[k].r * a, (gg += LC[k].g * a), (b += LC[k].b * a) }
         col[o3] = r, (col[o3 + 1] = gg), (col[o3 + 2] = b)
@@ -628,12 +707,103 @@ const meadow = ({ scene, camera, renderer, composer }, o = {}) => {
     } }
   })() : null
 
+  // ------------------------------------------------ the snow on the blades, and what a gust takes off: clumps dropping from the
+  // blades, and loose powder lifted off the surface and streamed along it low (spindrift)
+  seed(4242)
+  const SR = new Float32Array(SNN * SNN) // some patches catch more than others
+  for (let j = 0; j < SNN; j++) for (let i = 0; i < SNN; i++) SR[j * SNN + i] = 0.45 + 1.1 * fbm2((FIELD[0] + i * SNX) * 1.3, (FIELD[2] + j * SNZ) * 1.3) + rr(-0.05, 0.05)
+  const SHK = new Float32Array(WN * WN), RATE = o.snowRate ?? 0.035
+  const NPF = 9000, pf = new Float32Array(NPF * 3), pv = new Float32Array(NPF * 3), pa = new Float32Array(NPF).fill(1), pk = new Float32Array(NPF), pl = new Float32Array(NPF).fill(1)
+  let pfi = 0
+  const shed = (x, y, z, k) => { // k 0: powder, 1: a clump off a blade
+    const i = pfi++ % NPF, w = wind(x, z, [0, 0]); pa[i] = 0, (pk[i] = k), (pl[i] = k ? rr(0.6, 1.1) : rr(1.0, 2.4))
+    pf.set([x, y, z], i * 3)
+    if (k) pv.set([w[0] * 0.3 + rr(-0.1, 0.1), rr(-0.1, 0.25), w[1] * 0.3 + rr(-0.1, 0.1)], i * 3)
+    else pv.set([w[0] * 0.6, rr(0.15, 0.8), w[1] * 0.6], i * 3)
+  }
+  const pfG = new THREE.BufferGeometry(); pfG.setAttribute('position', new THREE.BufferAttribute(pf, 3)), pfG.setAttribute('age', new THREE.BufferAttribute(pa, 1)), pfG.setAttribute('kind', new THREE.BufferAttribute(pk, 1))
+  const puffs = new THREE.Points(pfG, new THREE.ShaderMaterial({
+    uniforms: { res: U.res, tLM: { value: LMT.texture } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `attribute float age, kind; uniform vec2 res; uniform sampler2D tLM; varying float vA; varying vec3 vC;
+      void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv;
+        gl_PointSize = clamp(mix(.028 * (1. + age * 1.6), .016, kind) * res.y / -mv.z, 1.5, res.y * .04);
+        vA = step(age, 1.) * mix(.05 * smoothstep(0., .15, age) * (1. - age) * (1. - age), .7 * (1. - pow(age, 4.)), kind);
+        vec2 lu = (position.xz - vec2(${LM0[0].toFixed(2)}, ${LM0[1].toFixed(2)})) / vec2(${LMS[0].toFixed(2)}, ${LMS[1].toFixed(2)});
+        vC = vec3(.5, .54, .66) + texture2D(tLM, clamp(lu, 0., 1.)).rgb * 1.2; }`,
+    fragmentShader: `varying float vA; varying vec3 vC; void main(){ float r = length(gl_PointCoord - .5); if (r > .5) discard; gl_FragColor = vec4(vC, vA * smoothstep(.5, .05, r)); }`,
+  }))
+  puffs.frustumCulled = false, scene.add(puffs)
+  // the powder also drawn as streaks along its flight (what the eye sees of snow blowing: lines, not dots)
+  const stA = new Float32Array(NPF * 6), stL = new Float32Array(NPF * 2), stG = new THREE.BufferGeometry()
+  stG.setAttribute('position', new THREE.BufferAttribute(stA, 3)), stG.setAttribute('al', new THREE.BufferAttribute(stL, 1))
+  const streaks = new THREE.LineSegments(stG, new THREE.ShaderMaterial({
+    uniforms: { tLM: { value: LMT.texture } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `attribute float al; uniform sampler2D tLM; varying float vA; varying vec3 vC;
+      void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); vA = al;
+        vec2 lu = (position.xz - vec2(${LM0[0].toFixed(2)}, ${LM0[1].toFixed(2)})) / vec2(${LMS[0].toFixed(2)}, ${LMS[1].toFixed(2)});
+        vC = vec3(.5, .54, .66) + texture2D(tLM, clamp(lu, 0., 1.)).rgb * 1.2; }`,
+    fragmentShader: 'varying float vA; varying vec3 vC; void main(){ gl_FragColor = vec4(vC, vA); }',
+  }))
+  streaks.frustumCulled = false, (streaks.userData.noDepth = true), scene.add(streaks)
+  const seen = (x, z) => Math.abs(x) < 4.6 && z > -6 && z < 3.4
+  const stepSnow = dt => {
+    const fall = FALL.value, loose = smooth(fall / 0.012), cap = smooth((fall - 0.008) / 0.05) // powder to lift once there's some lying; the blades carry no more than has fallen
+    let spawned = 0, drift = 0
+    for (let j = 0; j < WN; j++) for (let i = 0; i < WN; i++) { // how hard each bit of grass is being shaken, and the powder the gusts lift
+      const k = j * WN + i, p = Math.hypot(PX[k], PZ[k]), w = Math.hypot(WX[k], WZ[k])
+      SHK[k] = smooth((p - 0.9) / 2.4) * 1.6 + smooth((w - 2.4) / 2) * 0.4
+      const x = -WD / 2 + (i + 0.5) * WH, z = -WD / 2 + (j + 0.5) * WH, ex = Math.max(w - 2.3, (p - 0.8) * 0.9)
+      if (ex <= 0 || !loose || !seen(x, z)) continue
+      for (let n = ex * 16 * dt * loose; n > 0 && drift < 140; n--) if (n >= 1 || rr() < n) { const sx = x + rr(-WH / 2, WH / 2), sz = z + rr(-WH / 2, WH / 2); shed(sx, snowAt(sx, sz) + rr(0.003, 0.02), sz, 0), drift++ }
+    }
+    for (let j = 0; j < SNN; j++) for (let i = 0; i < SNN; i++) {
+      const k = j * SNN + i, x = FIELD[0] + (i + 0.5) * SNX, z = FIELD[2] + (j + 0.5) * SNZ, sh = bil(SHK, x, z), L = SL[k]
+      const loss = L * Math.min(0.5, sh * 0.9 * dt)
+      SL[k] = L - loss + RATE * SR[k] * dt * Math.max(0, cap - L)
+      if (loss > 0.0015 && spawned < 120 && seen(x, z) && rr() < loss * 22) shed(x + rr(-SNX, SNX), snowAt(x, z) + rr(0.015, 0.09), z + rr(-SNZ, SNZ), 1), spawned++
+    }
+    for (const c of CLOTHS) for (const id of c.ids) { // the cloth dragging through the grass knocks it off
+      const o3 = id * 3; if (P[o3 + 1] > fall + 0.12) continue
+      const i = Math.floor((P[o3] - FIELD[0]) / SNX), j = Math.floor((P[o3 + 2] - FIELD[2]) / SNZ); if (i < 1 || j < 1 || i >= SNN - 1 || j >= SNN - 1) continue
+      const v = Math.hypot(P[o3] - PP[o3], P[o3 + 2] - PP[o3 + 2]) / SUBDT, f = Math.min(1, v * dt * 6)
+      for (const k of [j * SNN + i, j * SNN + i + 1, (j + 1) * SNN + i]) { if (SL[k] > 0.15 && rr() < f * SL[k]) shed(P[o3], fall + 0.05, P[o3 + 2], 1); SL[k] *= 1 - f }
+      if (loose && rr() < f * 0.5) shed(P[o3], fall + 0.01, P[o3 + 2], 0)
+    }
+    for (let k = 0; k < SNN * SNN; k++) SLB[k * 4] = SL[k] * 255
+    snowTex.needsUpdate = true
+    const w = [0, 0]
+    for (let i = 0; i < NPF; i++) {
+      if (pa[i] >= 1) continue
+      const o3 = i * 3, gy = snowAt(pf[o3], pf[o3 + 2]); wind(pf[o3], pf[o3 + 2], w)
+      if (pk[i]) { // a clump: drops, the air only nudging it
+        pv[o3] += (w[0] * 0.3 - pv[o3]) * 1.5 * dt, (pv[o3 + 1] += (-1.4 - pv[o3 + 1]) * 5 * dt), (pv[o3 + 2] += (w[1] * 0.3 - pv[o3 + 2]) * 1.5 * dt)
+      } else { // powder: carried with the wind (slower down by the surface), tumbling, settling slowly
+        const hf = clamp((pf[o3 + 1] - gy) / 0.2, 0.35, 1.1)
+        pv[o3] += (w[0] * hf - pv[o3]) * 4 * dt, (pv[o3 + 1] += ((-0.22 - pv[o3 + 1]) * 2.5 + rr(-2.5, 2.5)) * dt), (pv[o3 + 2] += (w[1] * hf - pv[o3 + 2]) * 4 * dt)
+      }
+      pf[o3] += pv[o3] * dt, (pf[o3 + 1] += pv[o3 + 1] * dt), (pf[o3 + 2] += pv[o3 + 2] * dt), (pa[i] += dt / pl[i])
+      if (pf[o3 + 1] < gy) { // reached the surface: a clump sinks in; powder skips on (and is spent sooner)
+        pf[o3 + 1] = gy
+        if (pk[i]) pa[i] = 1; else (pv[o3 + 1] = Math.abs(pv[o3 + 1]) * 0.35 + rr(0.1)), (pa[i] += 0.08)
+      }
+    }
+    for (let i = 0; i < NPF; i++) {
+      const o3 = i * 3, o6 = i * 6, a = pa[i] < 1 && !pk[i] ? 0.5 * smooth(pa[i] / 0.1) * (1 - pa[i]) : 0
+      stL[i * 2] = a, (stL[i * 2 + 1] = 0)
+      if (!a) continue
+      stA[o6] = pf[o3], (stA[o6 + 1] = pf[o3 + 1]), (stA[o6 + 2] = pf[o3 + 2])
+      stA[o6 + 3] = pf[o3] - pv[o3] * 0.08, (stA[o6 + 4] = pf[o3 + 1] - pv[o3 + 1] * 0.08), (stA[o6 + 5] = pf[o3 + 2] - pv[o3 + 2] * 0.08)
+    }
+    stG.attributes.position.needsUpdate = stG.attributes.al.needsUpdate = true
+    pfG.attributes.position.needsUpdate = pfG.attributes.age.needsUpdate = pfG.attributes.kind.needsUpdate = true
+  }
+
   // ------------------------------------------------ the lens: focused on the washing. (The depth is drawn without the grass,
   // the snow or the glows — the depth material doesn't know how they move — so they take the depth of what's behind them)
   const dof = new BokehPass(scene, camera, { focus: 7, aperture: o.aperture ?? 0.0017, maxblur: 0.01 }); if (!QQ.has('nodof')) composer.insertPass(dof, 1)
   const dofR = dof.render.bind(dof), hide = []
   dof.render = (...a) => {
-    scene.traverse(c => c.visible && (c === grass || c.isPoints || c.isSprite) && hide.push(c)), hide.forEach(c => (c.visible = false))
+    scene.traverse(c => c.visible && (c === grass || c.isPoints || c.isSprite || c.userData.noDepth) && hide.push(c)), hide.forEach(c => (c.visible = false))
     dofR(...a), hide.forEach(c => (c.visible = true)), (hide.length = 0)
   }
   const FOC = V(0, 0.75, -0.3)
@@ -654,7 +824,9 @@ const meadow = ({ scene, camera, renderer, composer }, o = {}) => {
       const n = Math.max(1, Math.min(6, Math.ceil(dt * 180)))
       aero(t), aeroDrag()
       for (let k = 0; k < n; k++) solve(dt / n)
+      FALL.value += (DMAX - FALL.value) * (1 - Math.exp(-dt / TFALL)), (CAP.value = 0.9 * smooth(FALL.value / 0.03))
       if (flakes) flakes.step(dt)
+      stepSnow(dt)
     }
     for (const c of CLOTHS) {
       const a = c.mesh.geometry.attributes.position
@@ -670,7 +842,7 @@ const meadow = ({ scene, camera, renderer, composer }, o = {}) => {
     })
     pegs.instanceMatrix.needsUpdate = true
   }
-  return { update, key, hemi, grass, ground, flakes, dof }
+  return { update, key, hemi, grass, ground, flakes, dof, puffs }
 }
 
 // three geometries into one (positions, normals only)
@@ -685,8 +857,8 @@ function mergeG3(gs) {
 const LOOP = 60
 // the bags stand in a ring round the line (an ellipse, wide enough to pass outside the posts), each turned to face the middle
 const BAGS = []
-for (let k = 0; k < NL; k++) {
-  const a = ((k + 0.5) / NL) * TAU + (hash(k * 2.3) - 0.5) * 0.08, x = 1.38 * Math.cos(a) + (hash(k * 3.1) - 0.5) * 0.04, z = -0.28 + 1.12 * Math.sin(a) + (hash(k * 5.7) - 0.5) * 0.04
+for (let k = 0; k < NSH; k++) {
+  const a = ((k + 0.5) / NSH) * TAU + (hash(k * 2.3) - 0.5) * 0.08, x = 1.38 * Math.cos(a) + (hash(k * 3.1) - 0.5) * 0.04, z = -0.28 + 1.12 * Math.sin(a) + (hash(k * 5.7) - 0.5) * 0.04
   BAGS.push([x, z, -a + Math.PI / 2 + (hash(k) - 0.5) * 0.3])
 }
 const BW = 0.11, BD = 0.08, BH = 0.18
@@ -694,9 +866,9 @@ const BW = 0.11, BD = 0.08, BH = 0.18
 go('luminarias', ({ scene, camera, renderer, composer }) => {
   const haze = new THREE.Color(C.haze); SHIELD.value = 0.22
   const m = meadow({ scene, camera, renderer, composer }, {
-    loop: LOOP, frost: 0.15, snowOn: 0.75, breeze: 1.0, flakes: 7000, flakeSize: 0.012, flakeAmb: 0x9098b8,
+    loop: LOOP, frost: 0.15, snowOn: 1, breeze: 1.0, flakes: 11000, flakeSize: 0.013, flakeAmb: 0x9098b8,
     exclude: (x, z) => BAGS.some(([a, b]) => Math.abs(x - a) < 0.08 && Math.abs(z - b) < 0.08),
-    key: { pos: V(1.5, 3.4, -3.0), color: haze.clone().lerp(new THREE.Color(0xb0b8ff), 0.4).getHex(), intensity: 16, angle: 0.6 },
+    key: { pos: V(0.9, 4.6, -2.0), color: haze.clone().lerp(new THREE.Color(0xb0b8ff), 0.4).getHex(), intensity: 16, angle: 0.6 },
     hemi: [0x4a5288, 0x30323a, 0.8], fill: [0xc4c4dc, 0.5], ground: [0x3e4428, 0x14160d], fogC: 0x1a1f1c, fogD: 0.035,
     gusts: [[6, -2, -1, 1.8, 1.2, 1.0, 6], [17, 1.8, 1.6, -1.6, -1.4, 1.1, 6.5], [29.5, -1.9, 0.6, 1.9, 0.2, 0.9, 7], [44, 0.6, 2, -0.6, -2, 1.0, 6], [55, 2, -0.6, -2, 0.9, 1.2, 5.5]],
     pulls: [[24, 26.5, 'S', 2, -1, [0.38, 0.28, 0.42]], [38, 40.2, 'A', 0, -1, [-0.18, 0.3, 0.45]], [50, 51.5, 'B', -1, -1, [0.12, 0.2, 0.42]]],
@@ -725,7 +897,7 @@ go('luminarias', ({ scene, camera, renderer, composer }) => {
       }`).replace('#include <opaque_fragment>', '#include <opaque_fragment>\n gl_FragColor.rgb += holeK * vec3(1., .62, .3) * 1.8 * uFl;').replace('void main() {', 'uniform float uFl; void main() { float holeK = 0.;'),
   })
   paper.userData.u.uFl = { value: 1 }
-  const bags = new THREE.InstancedMesh(bagG, paper, NL), sand = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), lit(new THREE.MeshStandardMaterial({ color: 0x9a8466, roughness: 1 }), { key: 'sand' }), NL)
+  const bags = new THREE.InstancedMesh(bagG, paper, NSH), sand = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), lit(new THREE.MeshStandardMaterial({ color: 0x9a8466, roughness: 1 }), { key: 'sand' }), NSH)
   const mm = new THREE.Matrix4(), qq = new THREE.Quaternion()
   BAGS.forEach(([x, z, a], k) => {
     qq.setFromEuler(new THREE.Euler(0, a, 0))
@@ -737,6 +909,26 @@ go('luminarias', ({ scene, camera, renderer, composer }) => {
   const halos = BAGS.map(() => { const h = halo(warm, 0.1, 0.25); scene.add(h); return h })
   const w = [0, 0], G = BAGS.map(() => 0)
 
+  // the string of lights: old-fashioned glass bulbs, red, green, blue, amber and the solstice's magenta, on a dark green flex
+  // swagged from post-top to post-top in front of the washing; it swings on the wind, knocks against the cloth, and wears
+  // a line of snow along its top
+  const NBU = NL - NSH, PAL = [0xff2a14, 0x22ff4a, 0x2a56ff, 0xffa21c, C.accent].map(c => new THREE.Color(c))
+  const CW = chain(V(-POSTX + 0.04, POSTH - 0.03, POSTZ + 0.05), V(POSTX - 0.04, POSTH - 0.03, POSTZ + 0.05), 2 * NBU + 3, 1.12, 1 / 0.004)
+  const BU = []
+  for (let k = 0; k < NBU; k++) {
+    const a = CW[2 + 2 * k], b = particle(P[a * 3], P[a * 3 + 1] - 0.03, P[a * 3 + 2] + 0.005, 1 / 0.012)
+    link(a, b, 1, 0.03), SPH.push([b, 0.026]), DRAG.push([b, 0.0011]), BU.push([a, b])
+  }
+  CW.forEach(id => SPH.push([id, 0.014]))
+  const flexM = lit(new THREE.MeshStandardMaterial({ color: 0x0c2414, roughness: 0.5 }), { key: 'flex', spec: [40, 0.3], cap: [0.3, 0.8] })
+  const flex = tubes(1, CW.length, 0.0022, 5, flexM); flex.castShadow = true, scene.add(flex)
+  const bulbG = new THREE.LatheGeometry([[0, 0], [0.0075, 0.004], [0.0118, 0.016], [0.0108, 0.03], [0.0062, 0.041], [0, 0.047]].map(([x, y]) => new THREE.Vector2(x, -y)), 14)
+  const bulbs = new THREE.InstancedMesh(bulbG, new THREE.MeshBasicMaterial({ color: 0xffffff }), NBU)
+  const socks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0062, 0.0072, 0.016, 10).translate(0, 0.006, 0), lit(new THREE.MeshStandardMaterial({ color: 0x0e2a16, roughness: 0.5 }), { key: 'socket', cap: [0.5, 0.9] }), NBU)
+  bulbs.frustumCulled = socks.frustumCulled = false, (socks.castShadow = true), scene.add(bulbs, socks)
+  const glows = BU.map((_, k) => { const h = halo(PAL[k % PAL.length], 0.15, 0.5); scene.add(h); return h })
+  const cwp = CW.map(() => V()), ba = V(), bb = V(), dn = V(), Y = V(0, 1, 0), q = new THREE.Quaternion(), M4 = new THREE.Matrix4(), col = new THREE.Color(), ONE = V(1, 1, 1)
+
   return (t, p) => {
     m.update(t, p)
     let mean = 0
@@ -744,9 +936,22 @@ go('luminarias', ({ scene, camera, renderer, composer }) => {
       wind(x, z, w); const sp = Math.hypot(w[0], w[1])
       G[k] = Math.max(G[k] * 0.98, smooth((sp - 2.5) / 3))
       const fl = (0.85 + 0.08 * Math.sin(t * 8.3 + k * 1.9) + 0.07 * Math.sin(t * 19.1 + k * 4.4) + 0.05 * (hash(Math.floor(t * 12) + k * 13) - 0.5)) * (1 - 0.6 * G[k])
-      LP[k].set(x, 0.05, z, 0.05 * fl), LC[k].copy(warm), (mean += fl / NL)
+      LP[k].set(x, Math.max(0.05, FALL.value + 0.03), z, 0.05 * fl), LC[k].copy(warm), (mean += fl / NSH)
       halos[k].position.set(x, 0.14, z), (halos[k].material.opacity = 0.18 * fl)
     })
     paper.userData.u.uFl.value = mean
+    CW.forEach((id, k) => ppos(id, cwp[k])), flex.set([cwp])
+    BU.forEach(([a, b], k) => {
+      ppos(a, ba), ppos(b, bb), dn.subVectors(bb, ba).normalize(), q.setFromUnitVectors(Y.set(0, -1, 0), dn), Y.set(0, 1, 0)
+      // each bulb breathes slowly on its own, and a soft chase runs along the string now and then
+      const tw = 0.72 + 0.18 * Math.sin(t * 0.9 + k * 2.4) + 0.25 * Math.max(0, Math.sin(t * 1.6 - k * 0.55)) ** 6
+      M4.compose(ba.clone().addScaledVector(dn, 0.012), q, ONE), socks.setMatrixAt(k, M4)
+      M4.compose(ba.clone().addScaledVector(dn, 0.018), q, ONE), bulbs.setMatrixAt(k, M4)
+      bulbs.setColorAt(k, col.copy(PAL[k % PAL.length]).multiplyScalar(2.2 * tw).lerp(new THREE.Color(1, 1, 1).multiplyScalar(2.2 * tw), 0.18))
+      const c = ba.clone().addScaledVector(dn, 0.04)
+      glows[k].position.copy(c), (glows[k].material.opacity = 0.38 * tw)
+      LP[NSH + k].set(c.x, c.y, c.z, 0.016 * tw), LC[NSH + k].copy(PAL[k % PAL.length])
+    })
+    socks.instanceMatrix.needsUpdate = bulbs.instanceMatrix.needsUpdate = true, (bulbs.instanceColor.needsUpdate = true)
   }
 }, { loop: LOOP, blend: 1.5, parallax: 0, drift: 0, bloom: 0.38, fog: 0.035, poster: 0.42, dpr: 1 })
